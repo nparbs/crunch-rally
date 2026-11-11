@@ -4,6 +4,7 @@
 import { charById } from './characters';
 import { approach, clamp, wrapAngle } from './math';
 import { SHOULDER, type Track } from './track';
+import type { SurfaceKind } from './tracks';
 
 export interface Input {
   throttle: number; // -1 brake/reverse .. 1 gas
@@ -19,6 +20,26 @@ export const DRIFT_BOOST = [0, 0.6, 1.3, 2.1];
 export const GRAVITY = 30;
 /** Seconds tucked in behind another kart before the slipstream boost fires. */
 export const DRAFT_TIME = 1.4;
+
+/**
+ * How each road surface changes the driving. `grip` is how fast the direction of travel swings
+ * round to where the nose points (1/s); Infinity means the kart goes where it points.
+ */
+export interface SurfacePhysics {
+  grip: number;
+  maxSlip: number; // most the nose can lead the direction of travel (radians)
+  accel: number; // multipliers on gas, brakes, coasting and spin-out drag
+  brake: number;
+  coast: number;
+  spinDrag: number;
+  scrub: number; // speed lost per second at full sideways slide (m/s^2)
+  driftCharge: number; // multiplier on drift charge
+}
+
+export const SURFACES: Record<SurfaceKind, SurfacePhysics> = {
+  road: { grip: Infinity, maxSlip: 0, accel: 1, brake: 1, coast: 1, spinDrag: 1, scrub: 0, driftCharge: 1 },
+  ice: { grip: 2.2, maxSlip: 0.75, accel: 0.7, brake: 0.45, coast: 0.4, spinDrag: 0.5, scrub: 4, driftCharge: 1.25 },
+};
 
 export interface Kart {
   id: string;
@@ -64,6 +85,9 @@ export interface Kart {
   finishTime: number;
   t: number; // own clock, for wobble
   mul: number; // top-speed multiplier (CPU skill and catch-up)
+  // Not in snapshots: only meaningful for karts stepped here (your own, and CPUs on the server).
+  slip: number; // how far the nose leads the direction of travel (radians); 0 off ice
+  surface: SurfaceKind; // what the kart was driving on last step
 }
 
 export type KartEvent =
@@ -87,6 +111,7 @@ export function newKart(id: string, char: string): Kart {
     spinT: 0, invulnT: 0, shieldT: 0, slowT: 0, slickT: 0, blindT: 0, sugarT: 0, fireT: 0,
     grapT: 0, grapX: 0, grapZ: 0, rampAir: false, trick: false, fallT: 0, safeS: 0, wrongT: 0, draftT: 0,
     lap: 0, mask: 15, s: 0, lat: 0, finished: false, finishTime: 0, t: 0, mul: 1,
+    slip: 0, surface: 'road',
   };
 }
 
@@ -156,6 +181,8 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
   const loc = track.locate(k.x, k.z, k.si, k.y);
   k.si = loc.i;
   const offroad = Math.abs(loc.lat) > loc.half + 0.6 && !k.air;
+  k.surface = loc.surface;
+  const surf = SURFACES[loc.surface];
 
   // Top speed for this moment.
   let max = st.max * k.mul;
@@ -180,14 +207,14 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
     k.speed = approach(k.speed, max, (offroad ? 30 : 14) * dt);
   } else if (throttle > 0) {
     const f = Math.max(0.15, 1 - (k.speed / max) ** 2);
-    k.speed = Math.min(max, k.speed + st.accel * throttle * f * dt * 1.25);
+    k.speed = Math.min(max, k.speed + st.accel * surf.accel * throttle * f * dt * 1.25);
   } else if (throttle < 0) {
-    if (k.speed > 0) k.speed = Math.max(0, k.speed + throttle * 32 * dt);
+    if (k.speed > 0) k.speed = Math.max(0, k.speed + throttle * 32 * surf.brake * dt);
     else k.speed = Math.max(-9, k.speed + throttle * 12 * dt);
   } else {
-    k.speed = approach(k.speed, 0, 7 * dt);
+    k.speed = approach(k.speed, 0, 7 * surf.coast * dt);
   }
-  if (spinning) k.speed = approach(k.speed, 0, 22 * dt);
+  if (spinning) k.speed = approach(k.speed, 0, 22 * surf.spinDrag * dt);
 
   // Hop and drift.
   const pressed = inp.drift && !k.driftHeld;
@@ -218,7 +245,7 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
       k.tier = 0;
     } else {
       const into = Math.max(0, steer * k.drift);
-      if (!offroad) k.driftT += dt * (0.65 + 0.7 * into);
+      if (!offroad) k.driftT += dt * (0.65 + 0.7 * into) * surf.driftCharge;
       let tier = 0;
       for (let i = 1; i < DRIFT_TIERS.length; i++) if (k.driftT >= DRIFT_TIERS[i]) tier = i;
       if (tier !== k.tier) {
@@ -240,13 +267,31 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
   }
   if (k.slickT > 0) turn *= 0.6;
   if (k.air && !k.rampAir) turn *= 0.8;
-  if (k.grapT <= 0) k.h = wrapAngle(k.h + turn * dt * (k.speed >= 0 ? 1 : -1));
+  const dh = k.grapT <= 0 ? turn * dt * (k.speed >= 0 ? 1 : -1) : 0;
+  k.h = wrapAngle(k.h + dh);
   k.steerVis += (steer - k.steerVis) * Math.min(1, dt * 10);
+
+  // Slippery surfaces: the nose turns right away, the direction of travel follows late.
+  if (surf.grip < Infinity && k.grapT <= 0) {
+    k.slip = clamp(k.slip + dh, -surf.maxSlip, surf.maxSlip);
+    if (!k.air) {
+      k.slip -= k.slip * Math.min(1, surf.grip * dt);
+      if (k.boostT <= 0 && k.speed > 0) k.speed = Math.max(0, k.speed - Math.abs(Math.sin(k.slip)) * surf.scrub * dt);
+    }
+  } else if (k.slip !== 0) {
+    k.slip -= k.slip * Math.min(1, 10 * dt); // back on grippy road: the slide dies out quickly
+    if (Math.abs(k.slip) < 0.002) k.slip = 0;
+  }
 
   // Move. Drifting slides the kart a little toward the outside of the turn.
   const fx = Math.cos(k.h), fz = Math.sin(k.h);
-  k.x += fx * k.speed * dt;
-  k.z += fz * k.speed * dt;
+  if (k.slip !== 0) {
+    k.x += Math.cos(k.h - k.slip) * k.speed * dt;
+    k.z += Math.sin(k.h - k.slip) * k.speed * dt;
+  } else {
+    k.x += fx * k.speed * dt;
+    k.z += fz * k.speed * dt;
+  }
   if (k.drift !== 0) {
     const slide = -k.drift * 2.4 * dt;
     k.x += -fz * slide;
@@ -275,6 +320,7 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
       const into = Math.abs(Math.sin(wrapAngle(k.h - track.heading(loc2.i))));
       const power = into * Math.abs(k.speed);
       k.speed *= 1 - 0.55 * into;
+      k.slip *= 0.5;
       // Nudge the nose back along the road so the kart scrapes instead of sticking.
       const along = Math.cos(wrapAngle(k.h - track.heading(loc2.i))) >= 0 ? track.heading(loc2.i) : track.heading(loc2.i) + Math.PI;
       k.h = wrapAngle(k.h + wrapAngle(along - k.h) * 0.35);
@@ -409,6 +455,7 @@ export function respawn(k: Kart, track: Track): void {
   k.air = false;
   k.rampAir = false;
   k.fallT = 0;
+  k.slip = 0;
   k.drift = 0;
   k.tier = 0;
   k.invulnT = Math.max(k.invulnT, 1.5);

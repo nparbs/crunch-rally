@@ -1,6 +1,6 @@
 // Drive the game in headless Chrome and save screenshots to ./shots.
 // Usage: node scripts/screenshots.mjs [scenario...]   (needs `npm run dev`, URL=... to override)
-// Scenarios: desktop, nacho, pads, phone, portrait. window.cr exposes rc, room, world, screen.
+// Scenarios: desktop, nacho, freezer, pads, phone, portrait. window.cr exposes rc, room, world, screen.
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 
@@ -83,6 +83,38 @@ if (want('nacho')) {
     await wait(page, 900);
     await shot(page, name);
   }
+}
+
+if (want('freezer')) {
+  // Park at points round Freezer Aisle: [name, lap fraction, sideways offset]. FREEZER_AT=0.2,0.5 picks others.
+  const page = await open({ width: 1280, height: 720 });
+  await soloRace(page, 'freezer');
+  await wait(page, 3200);
+  const custom = process.env.FREEZER_AT?.split(',').map((f, i) => [`f${i}-freezer-${f}`, Number(f), 0]);
+  const spots = custom ?? [
+    ['20-freezer-start', 0.005, 0], ['21-freezer-ice-entry', 0.075, 0], ['22-freezer-ice-sweep', 0.2, 0],
+    ['23-freezer-ice-exit', 0.37, 0], ['24-freezer-meltwater', 0.45, 0], ['25-freezer-hairpins', 0.6, 0],
+    ['26-freezer-bridge', 0.78, 0], ['27-freezer-ramp', 0.905, 0],
+  ];
+  for (const [name, at, lat] of spots) {
+    await page.evaluate(([at, lat]) => {
+      const rc = window.cr.rc; const k = rc.me; const t = rc.track;
+      const d = at * t.length;
+      const p = t.pointAt(d, lat);
+      Object.assign(k, { x: p.x, y: p.y, z: p.z, h: p.h, speed: 0, slip: 0, si: t.indexAt(d), s: d });
+    }, [at, lat]);
+    await wait(page, 1200);
+    await shot(page, name);
+  }
+  // Drive onto the ice with the wheel hard over, to see the slide.
+  await page.evaluate(() => {
+    const rc = window.cr.rc; const k = rc.me; const t = rc.track;
+    const d = 0.13 * t.length; const p = t.pointAt(d, 0);
+    Object.assign(k, { x: p.x, y: p.y, z: p.z, h: p.h, speed: 24, slip: 0, si: t.indexAt(d), s: d });
+  });
+  await hold(page, ['ArrowUp', 'ArrowLeft'], 1500);
+  await shot(page, '28-freezer-sliding');
+  console.log('freezer state', JSON.stringify(await page.evaluate(() => { const k = window.cr.rc.me; return { surface: k.surface, slip: k.slip, speed: k.speed }; })));
 }
 
 if (want('pads')) {

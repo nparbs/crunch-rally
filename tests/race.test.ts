@@ -108,6 +108,55 @@ describe('a race of CPUs', () => {
     });
   }
 
+  it('a trailing item follows the kart, blocks a hit from behind, and can be thrown backward', () => {
+    const events: RaceEvent[] = [];
+    const entrants = [
+      { id: 'a', name: 'A', char: 'hal', bot: false },
+      { id: 'b', name: 'B', char: 'dill', bot: false },
+    ];
+    const race = new Race('picnic', 3, entrants, 3, (e) => events.push(e));
+    while (race.phase !== 'racing') race.tick();
+    const a = race.racer('a')!, b = race.racer('b')!;
+    const t = race.track;
+    const put = (r: typeof a, s: number) => {
+      const p = t.pointAt(s, 0);
+      Object.assign(r.kart, { x: p.x, y: p.y, z: p.z, h: p.h, speed: 20 });
+      r.kart.si = t.locate(p.x, p.z, -1, p.y).i;
+    };
+    put(a, 40);
+    put(b, 5);
+    // A holds a butter pat: it sits just behind the kart and moves with it.
+    a.item = 'butter';
+    a.count = 1;
+    race.holdItem('a');
+    expect(a.held).toBeGreaterThan(0);
+    race.tick();
+    put(a, 44);
+    race.tick();
+    const pat = race.objs.find((o) => o.id === a.held)!;
+    expect(Math.hypot(pat.x - a.kart.x, pat.z - a.kart.z)).toBeCloseTo(2.5, 1);
+    expect(race.snapshot().o[0][5]).toBe('a');
+    // B fires a jawbreaker up the road from close behind: the pat eats it and A is not hit.
+    put(b, 32);
+    b.item = 'jawbreaker';
+    b.count = 1;
+    race.useItem('b');
+    for (let i = 0; i < 40; i++) race.tick();
+    expect(events.some((e) => e.k === 'hit' && e.id === 'a')).toBe(false);
+    expect(a.held).toBe(0);
+    expect(a.item).toBeNull();
+    expect(race.objs.length).toBe(0);
+    // A throws a jawbreaker backward and it hits B, who is following.
+    put(b, 30);
+    a.item = 'jawbreaker';
+    a.count = 1;
+    race.holdItem('a');
+    race.useItem('a', true);
+    expect(a.item).toBeNull();
+    for (let i = 0; i < 40 && !events.some((e) => e.k === 'hit' && e.id === 'b'); i++) race.tick();
+    expect(events.some((e) => e.k === 'hit' && e.id === 'b' && e.by === 'a')).toBe(true);
+  });
+
   it('slipstream boosts a kart that stays tucked in behind another', () => {
     const me = newKart('me', 'dill'), them = newKart('them', 'hal');
     Object.assign(me, { x: 0, z: 0, h: 0, speed: 24 });

@@ -1,9 +1,11 @@
 // Many CPU-only races with a shuffled grid and fixed skill, to compare racers fairly.
-// npx esbuild scripts/balance.ts --bundle --platform=node --format=esm --outfile=$TEMP/balance.mjs && node $TEMP/balance.mjs [races]
+// npx esbuild scripts/balance.ts --bundle --platform=node --format=esm --outfile=$TEMP/balance.mjs && node $TEMP/balance.mjs [races] [trackId...]   (default: 24 races on every track)
 import { CHARACTERS } from '../src/sim/characters';
 import { Race } from '../src/sim/race';
+import { TRACKS } from '../src/sim/tracks';
 const N = Number(process.argv[2] ?? 24);
-for (const id of ['picnic', 'nacho']) {
+const ids = process.argv.slice(3);
+for (const id of ids.length ? ids : TRACKS.map((t) => t.id)) {
   const pts: Record<string, number> = {}, wins: Record<string, number> = {};
   for (const c of CHARACTERS) (pts[c.id] = 0), (wins[c.id] = 0);
   let laps = 0, lapN = 0;

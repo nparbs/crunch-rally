@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { CODE_CHARS, PROTOCOL_VERSION, type ClientMsg, type ServerMsg } from '../src/net/protocol';
-import { Room } from '../src/net/room';
+import { Room, type Peer } from '../src/net/room';
 import { DT } from '../src/sim/race';
 
 declare const __APP_VERSION__: string;
@@ -104,10 +104,11 @@ server.on('upgrade', (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws) => {
     perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
     online++;
-    const id = 'p' + (nextId++).toString(36);
     const send = (m: ServerMsg) => {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));
     };
+    // A page that rejoins after a dropped connection takes its old id back.
+    let peer: Peer = { id: 'p' + (nextId++).toString(36), send };
     let room: Room | null = null;
     // Token bucket: kart reports arrive 20 times a second; floods get cut off.
     let tokens = 80;
@@ -136,10 +137,19 @@ server.on('upgrade', (req, socket, head) => {
       }
       if (!m || typeof m !== 'object' || typeof (m as { t?: unknown }).t !== 'string') return;
       try {
-        if (m.t === 'create' || m.t === 'join') {
+        if (m.t === 'create' || m.t === 'join' || m.t === 'rejoin') {
           if (room) return;
           if (m.v !== PROTOCOL_VERSION) {
             send({ t: 'error', msg: 'The game has been updated. Refresh the page.', refresh: true });
+            return;
+          }
+          if (m.t === 'rejoin') {
+            const r = rooms.get(String(m.code).toUpperCase().trim());
+            const back: Peer = { id: String(m.id), send };
+            if (r && r.rejoin(back, String(m.key))) {
+              peer = back;
+              room = r;
+            } else send({ t: 'error', msg: 'That race has ended.' });
             return;
           }
           if (m.t === 'create') {
@@ -157,18 +167,18 @@ server.on('upgrade', (req, socket, head) => {
             }
             room = r;
           }
-          if (!room.add({ id, send }, m.name, m.char)) {
+          if (!room.add(peer, m.name, m.char)) {
             send({ t: 'error', msg: 'That room is full.' });
             room = null;
           }
           return;
         }
         if (m.t === 'leave') {
-          room?.remove(id);
+          room?.remove(peer.id);
           room = null;
           return;
         }
-        room?.handle(id, m);
+        room?.handle(peer.id, m);
       } catch (e) {
         console.error('handler error', e);
       }
@@ -180,7 +190,8 @@ server.on('upgrade', (req, socket, head) => {
       const n = (perIp.get(ip) ?? 1) - 1;
       if (n > 0) perIp.set(ip, n);
       else perIp.delete(ip);
-      room?.remove(id);
+      // Hold the seat for a moment in case the page reconnects.
+      room?.detach(peer.id, peer);
     });
   });
 });

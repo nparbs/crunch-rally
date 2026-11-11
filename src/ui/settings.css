@@ -1,0 +1,44 @@
+/* Settings panel. Everything is scoped under .settings, except the touch mirroring at the bottom. */
+.settings { display: flex; flex-direction: column; gap: 4px; touch-action: pan-y; text-align: left; }
+.settings .srow { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 800; }
+.settings .srow .label { margin: 0; flex: 0 0 38%; font-size: 17px; opacity: .85; }
+.settings .shead { margin: 6px 0 0; padding-top: 6px; border-top: 2px dashed #0002; opacity: .6; text-transform: uppercase; letter-spacing: 1px; font-size: 13px; }
+.settings .pill { min-height: 38px; min-width: 64px; font-family: var(--font); color: var(--ink); cursor: pointer; }
+.settings .pill.on { color: #fff; }
+.settings .srow > .pill { margin-left: auto; }
+.settings .seg { margin-left: auto; display: flex; gap: 6px; }
+.settings output { flex: 0 0 3.6em; text-align: right; font-family: var(--font); font-size: 16px; font-variant-numeric: tabular-nums; }
+.settings .tilt-off .tiltonly, .settings.tilt-off .tiltonly { display: none; }
+.settings .snote { min-height: 1.3em; font-size: 14px; text-align: center; }
+
+.settings .sl {
+  flex: 1; min-width: 0; height: 44px; margin: 0; background: transparent; touch-action: none; -webkit-appearance: none; appearance: none; cursor: pointer;
+}
+.settings .sl:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; border-radius: 12px; }
+.settings .sl::-webkit-slider-runnable-track { height: 14px; border-radius: 7px; border: 3px solid var(--ink); background: #fff; }
+.settings .sl::-moz-range-track { height: 8px; border-radius: 7px; border: 3px solid var(--ink); background: #fff; }
+.settings .sl::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 34px; height: 34px; margin-top: -13px; border-radius: 50%;
+  background: var(--yellow); border: 3px solid var(--ink); box-shadow: 0 3px 0 var(--ink);
+}
+.settings .sl::-moz-range-thumb { width: 28px; height: 28px; border-radius: 50%; background: var(--yellow); border: 3px solid var(--ink); box-shadow: 0 3px 0 var(--ink); }
+
+@media (max-width: 420px) {
+  .settings .srow { flex-wrap: wrap; row-gap: 0; }
+  .settings .srow .label { flex: 1 1 100%; font-size: 15px; }
+  .settings .srow .sl { flex: 1 1 0; }
+  .settings .srow > .pill, .settings .seg { margin-left: 0; }
+  .settings .srow:has(> .pill, > .seg) .label { flex: 1 1 0; }
+  .settings .srow > .pill { margin-left: auto; }
+  .settings .seg { margin-left: auto; }
+}
+@media (max-height: 480px) {
+  .settings .srow { min-height: 40px; }
+}
+
+/* ---------- Mirrored touch layout (steering on the right) ---------- */
+/* direction: rtl reverses the grid columns, so the pedals swap sides in every .tbtns layout. */
+.touch.steer-right .steer-zone { left: auto; right: 0; }
+.touch.steer-right .tbtns { right: auto; left: max(12px, env(safe-area-inset-left)); direction: rtl; }
+.touch.steer-right .tb { direction: ltr; }
+.touch.steer-right .steer-base { left: 50%; } /* idle position; a touch sets it inline */

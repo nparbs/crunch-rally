@@ -3,9 +3,14 @@
 // A thumb can slide between GAS, DRIFT and BRAKE without lifting. Holding DRIFT also gives gas.
 
 import type { Input } from '../sim/kart';
+import '../ui/settings.css'; // the mirrored touch layout lives there
+import { onPrefs, prefs } from './prefs';
 
 export interface Controls extends Input {
   item: boolean; // pressed this frame
+  itemHeld: boolean; // item key/button is down (also true on the frame it was pressed)
+  itemUp: boolean; // item key/button was released this frame
+  lookBack: boolean; // held
   ability: boolean;
   emote: number; // -1 or an emote index pressed this frame
   pause: boolean;
@@ -13,16 +18,25 @@ export interface Controls extends Input {
 
 const keys = new Set<string>();
 const pressed = new Set<string>();
-addEventListener('keydown', (e) => {
-  if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
-  if (!keys.has(e.code)) pressed.add(e.code);
-  keys.add(e.code);
-  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) && document.body.classList.contains('racing')) e.preventDefault();
-});
-addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('blur', () => keys.clear());
+const released = new Set<string>();
+const ITEM_KEYS = ['KeyE', 'KeyJ', 'KeyX', 'ControlLeft', 'Enter'];
+if (typeof window !== 'undefined') {
+  addEventListener('keydown', (e) => {
+    if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+    if (!keys.has(e.code)) pressed.add(e.code);
+    keys.add(e.code);
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) && document.body.classList.contains('racing')) e.preventDefault();
+  });
+  addEventListener('keyup', (e) => {
+    if (keys.delete(e.code)) released.add(e.code);
+  });
+  addEventListener('blur', () => {
+    for (const c of keys) released.add(c);
+    keys.clear();
+  });
+}
 
-const touch = { steer: 0, gas: false, drift: false, brake: false, item: false, ability: false, used: false };
+const touch = { steer: 0, steerActive: false, gas: false, drift: false, brake: false, item: false, itemHeld: false, itemUp: false, ability: false, used: false };
 /** Which pedal button each finger is on, by pointer id. */
 const pedalFingers = new Map<number, Pedal>();
 type Pedal = 'gas' | 'drift' | 'brake';
@@ -33,6 +47,134 @@ function syncPedals(): void {
   touch.brake = on.has('brake');
 }
 let padPrev: boolean[] = [];
+let lastRead = 0;
+
+// ---- Haptics ----------------------------------------------------------------------------------
+
+/** Vibrate if the device can. Never throws. */
+export function buzz(ms: number | number[]): void {
+  try {
+    navigator.vibrate?.(ms);
+  } catch {
+    /* ignore */
+  }
+}
+
+// ---- Auto-drift assist ------------------------------------------------------------------------
+
+export interface AutoDriftState {
+  t: number; // seconds steering has been held hard in `dir`
+  on: boolean;
+  dir: number; // -1, 0, 1
+}
+export const AUTO_DRIFT = { engage: 0.75, release: 0.25, hold: 0.2 };
+export const newAutoDrift = (): AutoDriftState => ({ t: 0, on: false, dir: 0 });
+
+/**
+ * Advance the auto-drift assist by `dt` and return the drift input to send.
+ * Engages after steering is held hard (|steer| > 0.75) with gas for 0.2 s, in one direction. Stays on
+ * until steering eases (|steer| < 0.25), flips direction, or gas is released. The false-to-true edge is
+ * the kart's hop; the drift itself starts when it lands. Letting go fires the boost. Mutates `s`.
+ */
+export function stepAutoDrift(s: AutoDriftState, steer: number, gas: boolean, dt: number): boolean {
+  const a = Math.abs(steer);
+  const dir = Math.sign(steer);
+  if (!gas) {
+    s.t = 0; s.on = false; s.dir = 0;
+    return false;
+  }
+  if (s.on) {
+    if (a < AUTO_DRIFT.release || dir !== s.dir) {
+      s.on = false; s.t = 0; s.dir = 0;
+      return false;
+    }
+    return true;
+  }
+  if (a > AUTO_DRIFT.engage) {
+    if (dir !== s.dir) { s.dir = dir; s.t = 0; }
+    s.t += dt;
+    if (s.t >= AUTO_DRIFT.hold) { s.on = true; return true; }
+  } else {
+    s.t = 0; s.dir = 0;
+  }
+  return false;
+}
+const autoDrift = newAutoDrift();
+
+// ---- Tilt steering ----------------------------------------------------------------------------
+
+const TILT = { dead: 3, full: 25 }; // degrees
+let tiltRaw = 0;
+let tiltOffset = 0;
+let tiltSeen = false;
+let tiltAuto = true; // calibrate on the next reading (after enabling or rotating the phone)
+let tiltListening = false;
+
+function wrap180(d: number): number {
+  return ((((d + 180) % 360) + 360) % 360) - 180;
+}
+
+function onOrient(e: DeviceOrientationEvent): void {
+  if (e.beta == null || e.gamma == null) return;
+  const angle = ((screen.orientation?.angle ?? (window as { orientation?: number }).orientation ?? 0) + 360) % 360;
+  // Portrait: roll is gamma. Landscape: the phone is a wheel, so roll is beta (sign flips with the side).
+  tiltRaw = angle === 90 ? -e.beta : angle === 270 ? e.beta : angle === 180 ? -e.gamma : e.gamma;
+  tiltSeen = true;
+  if (tiltAuto) {
+    tiltOffset = tiltRaw;
+    tiltAuto = false;
+  }
+}
+
+function listenTilt(): void {
+  if (tiltListening) return;
+  tiltListening = true;
+  addEventListener('deviceorientation', onOrient);
+  try {
+    screen.orientation?.addEventListener('change', () => (tiltAuto = true));
+  } catch {
+    /* ignore */
+  }
+  addEventListener('orientationchange', () => (tiltAuto = true));
+}
+
+type OrientCtor = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<'granted' | 'denied'> };
+
+/** Ask for motion access (iOS needs a user gesture) and start listening. Returns false if unsupported or denied. */
+export async function enableTilt(): Promise<boolean> {
+  try {
+    const D = (window as { DeviceOrientationEvent?: OrientCtor }).DeviceOrientationEvent;
+    if (!D) return false;
+    if (typeof D.requestPermission === 'function' && (await D.requestPermission()) !== 'granted') return false;
+    listenTilt();
+    tiltAuto = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Make the phone's current angle the centre. */
+export function calibrateTilt(): void {
+  if (tiltSeen) tiltOffset = tiltRaw;
+  else tiltAuto = true;
+}
+
+function tiltSteer(): number {
+  if (!tiltSeen) return 0;
+  const d = wrap180(tiltRaw - tiltOffset);
+  const a = Math.abs(d);
+  if (a < TILT.dead) return 0;
+  return Math.sign(d) * Math.min(1, ((a - TILT.dead) / (TILT.full - TILT.dead)) * prefs.tiltSens);
+}
+
+// Saved tilt: start listening again (Android needs no gesture; iOS gets re-asked on the first touch).
+if (typeof window !== 'undefined') {
+  if (prefs.tilt && !(window as { DeviceOrientationEvent?: OrientCtor }).DeviceOrientationEvent?.requestPermission) listenTilt();
+  onPrefs((p) => {
+    if (p.tilt) listenTilt();
+  });
+}
 
 export const isTouch = () => matchMedia('(pointer: coarse)').matches || touch.used;
 
@@ -42,7 +184,13 @@ export function readControls(): Controls {
   let throttle = (k('ArrowUp', 'KeyW') ? 1 : 0) - (k('ArrowDown', 'KeyS') ? 1 : 0);
   let steer = (k('ArrowRight', 'KeyD') ? 1 : 0) - (k('ArrowLeft', 'KeyA') ? 1 : 0);
   let drift = k('Space', 'ShiftLeft', 'ShiftRight', 'KeyK');
-  let item = p('KeyE', 'KeyJ', 'KeyX', 'ControlLeft', 'Enter');
+  let item = p(...ITEM_KEYS);
+  let itemHeld = k(...ITEM_KEYS);
+  let itemUp = ITEM_KEYS.some((c) => released.has(c));
+  let lookBack = k('KeyB', 'KeyR');
+  const now = performance.now();
+  const dt = Math.min(0.1, Math.max(0, (now - (lastRead || now)) / 1000));
+  lastRead = now;
   let ability = p('KeyQ', 'KeyL', 'KeyC');
   let emote = -1;
   for (let i = 1; i <= 8; i++) if (p('Digit' + i)) emote = i - 1;
@@ -62,6 +210,9 @@ export function readControls(): Controls {
     if (gas || brake) throttle = gas - brake;
     drift = drift || b(5) || b(4);
     if (b(2) && !was(2)) item = true;
+    itemHeld = itemHeld || b(2);
+    if (!b(2) && was(2)) itemUp = true;
+    lookBack = lookBack || b(10) || b(11);
     if (b(3) && !was(3)) ability = true;
     padPrev = gp.buttons.map((x) => x.pressed);
   }
@@ -69,20 +220,35 @@ export function readControls(): Controls {
   if (touch.used) {
     if (!keys.size) {
       throttle = touch.brake ? -1 : touch.gas || touch.drift ? 1 : 0;
-      steer = touch.steer;
+      steer = touch.steerActive ? touch.steer : prefs.tilt ? tiltSteer() : 0;
     }
     drift = drift || touch.drift;
+    if (prefs.autoDrift) {
+      const auto = stepAutoDrift(autoDrift, steer, throttle > 0, dt);
+      drift = drift || auto;
+    } else if (autoDrift.on || autoDrift.t) Object.assign(autoDrift, newAutoDrift());
     item = item || touch.item;
+    itemHeld = itemHeld || touch.itemHeld || touch.item;
+    itemUp = itemUp || touch.itemUp;
     ability = ability || touch.ability;
-    touch.item = touch.ability = false;
+    touch.item = touch.ability = touch.itemUp = false;
   }
   pressed.clear();
-  return { throttle, steer: Math.max(-1, Math.min(1, steer)), drift, item, ability, emote, pause };
+  released.clear();
+  return { throttle, steer: Math.max(-1, Math.min(1, steer)), drift, item, itemHeld, itemUp, lookBack, ability, emote, pause };
 }
 
 /** Build the on-screen controls inside `root`. */
+let unsubSide: (() => void) | null = null;
 export function mountTouch(root: HTMLElement): void {
   releaseTouch();
+  unsubSide?.();
+  root.classList.toggle('steer-right', prefs.steerSide === 'right');
+  unsubSide = onPrefs((p) => root.classList.toggle('steer-right', p.steerSide === 'right'));
+  // iOS forgets motion permission between visits; ask again from the first touch.
+  root.addEventListener('pointerdown', () => {
+    if (prefs.tilt && !tiltListening) void enableTilt();
+  });
   root.innerHTML = `
     <div class="steer-zone"><div class="steer-base"><div class="steer-knob"></div></div></div>
     <div class="tbtns">
@@ -99,6 +265,7 @@ export function mountTouch(root: HTMLElement): void {
   const RANGE = 55;
   zone.addEventListener('pointerdown', (e) => {
     touch.used = true;
+    touch.steerActive = true;
     steerId = e.pointerId;
     startX = e.clientX;
     zone.setPointerCapture(e.pointerId);
@@ -117,6 +284,7 @@ export function mountTouch(root: HTMLElement): void {
     if (e.pointerId !== steerId) return;
     steerId = -1;
     touch.steer = 0;
+    touch.steerActive = false;
     knob.style.transform = '';
     base.classList.remove('on');
   };
@@ -129,10 +297,17 @@ export function mountTouch(root: HTMLElement): void {
     btn.addEventListener('pointerdown', (e) => {
       touch.used = true;
       touch[which] = true;
+      if (which === 'item') touch.itemHeld = true;
       btn.classList.add('down');
       e.preventDefault();
     });
-    const up = () => btn.classList.remove('down');
+    const up = () => {
+      btn.classList.remove('down');
+      if (which === 'item' && touch.itemHeld) {
+        touch.itemHeld = false;
+        touch.itemUp = true;
+      }
+    };
     btn.addEventListener('pointerup', up);
     btn.addEventListener('pointercancel', up);
     btn.addEventListener('pointerleave', up);
@@ -188,4 +363,7 @@ export function releaseTouch(): void {
   pedalFingers.clear();
   syncPedals();
   touch.steer = 0;
+  touch.steerActive = false;
+  touch.itemHeld = false;
+  Object.assign(autoDrift, newAutoDrift());
 }

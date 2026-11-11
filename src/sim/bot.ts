@@ -57,7 +57,8 @@ export function botThink(r: Racer, race: Race): { input: Input; useItem: boolean
   const lane = clamp(b.lane * half + clamp(bend * 5, -half * 0.6, half * 0.6), -half, half);
   const p = tr.pointAt(loc.s + look, lane);
   const want = Math.atan2(p.z - k.z, p.x - k.x);
-  const err = wrapAngle(want - k.h);
+  // On ice the kart travels where it was pointing a moment ago, so aim the slide, not just the nose.
+  const err = wrapAngle(want - (k.h - k.slip * 0.6));
   let steer = clamp(err * 2.6 + Math.sin(k.t * 1.7 + b.lane * 9) * b.sloppy, -1, 1);
   let throttle = Math.abs(err) > 1.3 ? 0.3 : 1;
   if (k.speed < 2 && Math.abs(err) > 2.2) {

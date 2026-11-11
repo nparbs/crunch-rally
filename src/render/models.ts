@@ -97,15 +97,22 @@ const DRIVERS: Record<string, DriverFn> = {
     const cy = 0.62;
     const dough = new THREE.TorusGeometry(0.4, 0.2, 8, 14);
     mesh(g, dough, mat(d.accent), 0, cy, 0);
-    const frost = mesh(g, new THREE.TorusGeometry(0.4, 0.19, 8, 14), mat(d.color), 0, cy, 0.12);
-    frost.scale.z = 0.6;
+    // Frosting wraps front and back so the pink shows from the chase camera too.
+    const frost = mesh(g, new THREE.TorusGeometry(0.4, 0.2, 8, 14), mat(d.color), 0, cy, 0);
+    frost.scale.z = 1.05;
     const sg = box(0.11, 0.03, 0.03), cols = [0xff3b3b, 0xffd23f, 0x3bd1ff, 0x4cd964, 0xffffff, 0x9b59ff];
     const smats = cols.map((c) => mat(c, { roughness: 0.5 }));
     [0, 15, 75, 105, 165, 180, 195, 215, 325, 345].forEach((deg, i) => {
       const a = (deg * PI) / 180, r = 0.4 + (i % 2 ? 0.08 : -0.08);
       const s = mesh(g, sg, pick(smats, i), r * Math.cos(a), cy + r * Math.sin(a), 0.238, false);
       s.rotation.z = i * 1.7;
+      const s2 = mesh(g, sg, pick(smats, i + 2), r * Math.cos(a), cy + r * Math.sin(a), -0.238, false);
+      s2.rotation.z = i * 2.3;
     });
+    for (let i = 0; i < 6; i++) {
+      const a = 0.4 + i * 0.5, s3 = mesh(g, sg, pick(smats, i + 1), 0.4 * Math.cos(a), cy + 0.4 * Math.sin(a), -0.22, false);
+      s3.rotation.z = i;
+    }
     face(g, cy + 0.28, 0.24, 0.28, 0.09, cy - 0.38, 0.25, 0.08);
   },
   kernel(g, d) {
@@ -180,11 +187,16 @@ const DRIVERS: Record<string, DriverFn> = {
   },
 };
 
+/** Extra seat height for mascots whose bottom half would otherwise hide behind the kart from behind. */
+const DRIVER_LIFT: Record<string, number> = { kernel: 0.22, fizz: 0.08, glaze: 0.06 };
+
 // ---------- racer ----------
 export function buildRacer(def: CharacterDef): RacerModel {
   const root = new THREE.Group();
   const body = put(root, new THREE.Group());
-  const driver = put(body, new THREE.Group(), 0, 0.5, -0.25);
+  const lift = DRIVER_LIFT[def.id] ?? 0;
+  const driver = put(body, new THREE.Group(), 0, 0.62 + lift, -0.25);
+  driver.userData.baseY = driver.position.y;
   const paint = mat(def.kart), acc = mat(def.accent), dark = mat(0x2a2a2e), steel = mat(0x9a9a9a, { metalness: 0.5, roughness: 0.4 });
 
   // chassis
@@ -192,8 +204,10 @@ export function buildRacer(def: CharacterDef): RacerModel {
   mesh(body, box(0.84, 0.28, 0.8), paint, 0, 0.54, 0.62);
   mesh(body, box(0.16, 0.03, 0.8), acc, 0, 0.695, 0.62, false);
   for (const s of [-1, 1]) mesh(body, box(0.12, 0.3, 1.0), paint, s * 0.5, 0.5, -0.15);
-  mesh(body, box(0.9, 0.5, 0.5), dark, 0, 0.65, -0.85);
-  mesh(body, box(0.74, 0.5, 0.12), paint, 0, 0.72, -0.55);
+  // Low engine cover and seat back, so the mascot reads clearly from the chase camera.
+  mesh(body, box(0.9, 0.34, 0.5), dark, 0, 0.56, -0.85);
+  mesh(body, box(0.9, 0.06, 0.5), acc, 0, 0.75, -0.85, false);
+  mesh(body, box(0.74, 0.4, 0.12), paint, 0, 0.62, -0.55);
   mesh(body, box(0.7, 0.1, 0.7), dark, 0, 0.45, -0.2);
   mesh(body, box(1.3, 0.16, 0.14), acc, 0, 0.36, 1.17);
   const lamp = glow(0xfff2a8, 0.8), lg = sph(0.08, 7);
@@ -234,7 +248,7 @@ export function buildRacer(def: CharacterDef): RacerModel {
   (DRIVERS[def.id] ?? DRIVERS.hal as DriverFn)(driver, def);
   const armM = mat(def.color), glove = mat(0xffffff, { roughness: 0.5 }), hg2 = sph(0.085, 8);
   for (const s of [-1, 1]) {
-    const hand = new THREE.Vector3(s * 0.17, 0.5, 0.75);
+    const hand = new THREE.Vector3(s * 0.17, 0.38 - lift, 0.75);
     limb(driver, new THREE.Vector3(s * 0.34, 0.58, 0.05), hand, 0.06, armM);
     mesh(driver, hg2, glove, hand.x, hand.y, hand.z, false);
   }
@@ -380,9 +394,13 @@ export function buildItem(kind: ItemKind): THREE.Object3D {
 
 export function disposeObject(o: THREE.Object3D): void {
   o.traverse((c) => {
-    const m = c as THREE.Mesh;
-    if (!m.isMesh) return;
-    m.geometry.dispose();
-    for (const x of Array.isArray(m.material) ? m.material : [m.material]) x.dispose();
+    const m = c as THREE.Mesh | THREE.Sprite;
+    const mesh = c as THREE.Mesh;
+    if (mesh.isMesh) mesh.geometry.dispose();
+    if (!mesh.isMesh && !(m as THREE.Sprite).isSprite) return;
+    for (const x of Array.isArray(m.material) ? m.material : [m.material]) {
+      (x as THREE.MeshBasicMaterial).map?.dispose();
+      x.dispose();
+    }
   });
 }

@@ -200,3 +200,31 @@ body.touchui .hud .map { top: 70px; width: 100px; height: 100px; }
   .tbtns { grid-template-columns: 62px 80px; grid-template-rows: 62px 84px 62px; grid-template-areas: "ab it" "dr gas" "br gas"; }
   .tb-brake { align-self: center; }
 }
+
+/* ---------- v0.2: votes, cups, podium, reconnect ---------- */
+.overlay .panel { touch-action: pan-y; }
+.overlay .panel.wide { width: min(760px, 100%); }
+.overlay.set { z-index: 5; }
+.track.voted { outline: 4px solid var(--teal); outline-offset: -1px; }
+.track .votes { font-style: normal; color: var(--red); margin-left: 6px; font-size: 15px; }
+.pill:disabled { opacity: .6; cursor: default; }
+.res-wrap { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.res-wrap .results { flex: 1 1 260px; width: auto; }
+.results.cup { background: #ffe7c2; border-radius: 10px; }
+.results small { opacity: .6; }
+.waiting { font-weight: 800; align-self: center; }
+.podium-cap { position: absolute; left: 0; right: 0; bottom: max(14px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none !important; }
+.podium-cap > * { pointer-events: auto; }
+.podium-cap h2 {
+  font-family: var(--font); font-size: clamp(24px, 5vw, 44px); margin: 0; color: var(--yellow); text-align: center;
+  -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; text-shadow: 0 4px 0 var(--ink);
+}
+.hud .place.up { animation: placeUp .45s ease-out; }
+.hud .place.down { animation: placeDown .45s ease-out; }
+@keyframes placeUp { 0% { transform: scale(1.5); color: #8dff7a; } 100% { transform: scale(1); } }
+@keyframes placeDown { 0% { transform: scale(.75); color: #ff9c94; } 100% { transform: scale(1); } }
+.hud .slot.held { border-color: var(--teal); box-shadow: 0 0 0 4px rgba(43, 181, 168, .5), 0 4px 0 var(--ink); }
+#net {
+  position: fixed; left: 50%; top: 56px; transform: translateX(-50%); z-index: 20; background: var(--red); color: #fff; font-family: var(--font);
+  font-size: 18px; padding: 6px 14px; border-radius: 12px; border: 3px solid var(--ink); box-shadow: 0 4px 0 var(--ink); white-space: nowrap;
+}

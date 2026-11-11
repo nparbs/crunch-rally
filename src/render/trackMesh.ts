@@ -27,6 +27,11 @@ class Builder {
 }
 
 const shade = (hex: number, f: number) => new THREE.Color(hex).multiplyScalar(f).getHex();
+const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
+const hash2 = (a: number, b: number) => {
+  const s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+};
 
 export function buildTrack(track: Track): THREE.Group {
   const th = track.def.theme;
@@ -38,6 +43,9 @@ export function buildTrack(track: Track): THREE.Group {
   };
   const half = (i: number) => track.w[((i % n) + n) % n] / 2;
   const b = new Builder();
+  const ice = new Builder(); // glossy surfaces get their own mesh and material
+  const iceC = th.ice ?? 0xc4ecff;
+  const surfAt = (i: number) => track.surface[((i % n) + n) % n];
 
   for (let i = 0; i < n; i++) {
     const j = i + 1;
@@ -46,10 +54,27 @@ export function buildTrack(track: Track): THREE.Group {
     const bridge = track.bridge[i];
     // Road surface in three lanes, with a dashed center line.
     const band = Math.floor(i / 3) % 2;
-    const roadC = band ? th.road : shade(th.road, 0.96);
-    b.quad(P(i, -hi, 0.02), P(j, -hj, 0.02), P(j, -0.3, 0.02), P(i, -0.3, 0.02), roadC);
-    b.quad(P(i, 0.3, 0.02), P(j, 0.3, 0.02), P(j, hj, 0.02), P(i, hi, 0.02), roadC);
-    b.quad(P(i, -0.3, 0.02), P(j, -0.3, 0.02), P(j, 0.3, 0.02), P(i, 0.3, 0.02), band ? th.road2 : roadC);
+    if (surfAt(i) === 'ice') {
+      // Ice: pale glossy strips with long skate-mark streaks, and a frosty white band where it
+      // starts and ends so the change of surface reads from a distance.
+      const rim = surfAt(i - 1) !== 'ice' || surfAt(i + 1) !== 'ice';
+      const strips = 12;
+      for (let c = 0; c < strips; c++) {
+        const a0 = -1 + (2 * c) / strips, a1 = -1 + (2 * (c + 1)) / strips;
+        const r = hash2(c * 7.3, Math.floor((i + c * 5) / 5));
+        const col = rim ? 0xffffff : r > 0.8 ? mix(iceC, 0xffffff, 0.5) : r < 0.3 ? mix(iceC, 0x5fb8ec, 0.35) : iceC;
+        ice.quad(P(i, a0 * hi, 0.02), P(j, a0 * hj, 0.02), P(j, a1 * hj, 0.02), P(i, a1 * hi, 0.02), col);
+      }
+    } else if (bridge && th.deck !== undefined) {
+      // Plank deck (popsicle sticks): one plank per sample, no center line.
+      const plank = i % 2 ? th.deck : th.deck2 ?? shade(th.deck, 0.9);
+      b.quad(P(i, -hi, 0.02), P(j, -hj, 0.02), P(j, hj, 0.02), P(i, hi, 0.02), shade(plank, 0.96 + 0.08 * hash2(i, 3)));
+    } else {
+      const roadC = band ? th.road : shade(th.road, 0.96);
+      b.quad(P(i, -hi, 0.02), P(j, -hj, 0.02), P(j, -0.3, 0.02), P(i, -0.3, 0.02), roadC);
+      b.quad(P(i, 0.3, 0.02), P(j, 0.3, 0.02), P(j, hj, 0.02), P(i, hi, 0.02), roadC);
+      b.quad(P(i, -0.3, 0.02), P(j, -0.3, 0.02), P(j, 0.3, 0.02), P(i, 0.3, 0.02), band ? th.road2 : roadC);
+    }
     // Start line: a checkered band.
     if (i < 2) {
       const cells = 10;
@@ -76,7 +101,8 @@ export function buildTrack(track: Track): THREE.Group {
       } else if (edge === 'wall') {
         const w0 = hi + 1, w1 = hj + 1;
         const top = 1.1;
-        const wc = Math.floor(i / 4) % 2 ? th.wall : shade(th.wall, 0.86);
+        // On a plank bridge the rails are a fence of sticks, one per sample.
+        const wc = bridge && th.deck !== undefined ? (i % 2 ? shade(th.deck, 1.04) : th.deck2 ?? shade(th.deck, 0.9)) : Math.floor(i / 4) % 2 ? th.wall : shade(th.wall, 0.86);
         b.quad(P(i, s * w0), P(j, s * w1), P(j, s * w1, top), P(i, s * w0, top), wc);
         b.quad(P(i, s * w0, top), P(j, s * w1, top), P(j, s * (w1 + 0.6), top), P(i, s * (w0 + 0.6), top), shade(wc, 1.1));
         b.quad(P(i, s * (w0 + 0.6), top), P(j, s * (w1 + 0.6), top), P(j, s * (w1 + 0.6), -yj), P(i, s * (w0 + 0.6), -yi), shade(wc, 0.8));
@@ -102,6 +128,12 @@ export function buildTrack(track: Track): THREE.Group {
   const road = b.mesh(mat);
   road.receiveShadow = true;
   group.add(road);
+  if (ice.pos.length) {
+    const iceMesh = ice.mesh(new THREE.MeshPhongMaterial({ vertexColors: true, side: THREE.DoubleSide, shininess: 120, specular: 0x6f93a8 }));
+    iceMesh.receiveShadow = true;
+    iceMesh.name = 'ice';
+    group.add(iceMesh);
+  }
 
   // Bridge pillars, skipping spots where they would stand on a road underneath.
   const pillarGeo = new THREE.CylinderGeometry(0.9, 1.1, 1, 8);

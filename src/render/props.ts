@@ -223,6 +223,7 @@ export function buildScenery(track: Track): THREE.Group {
   const plane = new THREE.PlaneGeometry(1, 1);
 
   if (th.props === 'picnic') buildPicnic();
+  else if (th.props === 'freezer') buildFreezer();
   else buildNacho();
   finish();
   return group;
@@ -549,6 +550,197 @@ export function buildScenery(track: Track): THREE.Group {
       m.position.y = -0.6;
       m.frustumCulled = false;
       m.receiveShadow = false;
+      group.add(m);
+    }
+  }
+
+  // =====================================================================================
+  function buildFreezer() {
+    const flavors = [0xff8fb4, 0x8fe3c4, 0xfff0c2, 0x8a5a3c, 0x9fb4ff, 0xffb347];
+    const iceBlues = [0xbfe9ff, 0x9fd8f7, 0xd8f3ff, 0x86c8f0];
+
+    // Giant ice-cream tubs in the infield, one open with scoops showing and its lid leaning on it.
+    const C = { x: 62, z: -82 };
+    circles.push([C.x, C.z, 30]);
+    const tub = new THREE.CylinderGeometry(1, 0.86, 1, 14);
+    const tubs: [number, number, number, number, number, boolean][] = [
+      [-11, -6, 9, 12, 0xff7fa8, true],
+      [10, -9, 8, 11, 0x6fd8b4, false],
+      [3, 11, 7.5, 10, 0x8fa8ff, false],
+    ];
+    for (const [dx, dz, r, h, col, open] of tubs) {
+      shaded.at(C.x + dx, C.z + dz, R(0, 6.28));
+      shaded.add(tub, 0xffffff, [0, h / 2, 0], [0, 0, 0], [r, h, r]);
+      shaded.add(tub, col, [0, h * 0.5, 0], [0, 0, 0], [r * 0.985, h * 0.42, r * 0.985]);
+      shaded.add(cyl10, 0xffffff, [0, h * 0.5, r * 0.93], [Math.PI / 2, 0, 0], [r * 0.38, 0.5, r * 0.3]);
+      if (open) {
+        shaded.add(ico1, col, [-r * 0.3, h + 0.6, 0], [0, 0.4, 0], [r * 0.55, r * 0.42, r * 0.55]);
+        shaded.add(ico1, 0xfff0c2, [r * 0.35, h + 0.2, r * 0.2], [0, 1.2, 0], [r * 0.5, r * 0.38, r * 0.5]);
+        shaded.add(ico1, 0x8a5a3c, [0, h + 0.1, -r * 0.4], [0, 2.2, 0], [r * 0.45, r * 0.34, r * 0.45]);
+        shaded.add(cyl10, col, [r * 1.25, r * 0.95, 0], [0, 0, 1.25], [r * 1.07, 1.1, r * 1.07]);
+      } else {
+        shaded.add(cyl10, col, [0, h + 0.55, 0], [0, 0, 0], [r * 1.07, 1.1, r * 1.07]);
+        shaded.add(cyl10, 0xffffff, [0, h + 1.15, 0], [0, 0, 0], [r * 0.6, 0.2, r * 0.6]);
+      }
+    }
+
+    // Tipped-over bags of frozen peas, spilling.
+    const peaGeo = new THREE.IcosahedronGeometry(1, 1);
+    const peas = new Inst(peaGeo, whiteInst, 260);
+    const peaCols = [0x6cc644, 0x7fd655, 0x58b23a, 0x8fe06a];
+    const spill = (x: number, z: number, count: number, spread: number) => {
+      for (let k = 0; k < count; k++) {
+        const a = R(0, 6.28), d = spread * Math.sqrt(rnd());
+        const px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
+        if (!roadClear(px, pz, -8)) continue;
+        const r = R(0.9, 1.7);
+        peas.add([px, r * 0.9, pz], [R(0, 3), R(0, 3), 0], r, pick(peaCols));
+      }
+    };
+    for (const [bx, bz, yaw] of [[-172, -120, 0.5], [215, -40, 2.4], [40, 62, -0.3]] as [number, number, number][]) {
+      if (!place(bx, bz, 14)) continue;
+      shaded.at(bx, bz, yaw);
+      shaded.add(box, 0x3fae4a, [0, 2.6, 0], [0, 0, 0.06], [17, 5, 11]);
+      shaded.add(box, 0xffffff, [-1, 2.75, 0], [0, 0, 0.06], [6, 5.1, 11.1]);
+      shaded.add(ico1, 0x6cc644, [-1, 5.4, 0], [0, 0, 0], [2.2, 0.5, 2.2]);
+      shaded.add(box, 0x2f9440, [8.8, 3.1, 0], [0, 0, 0.06], [0.9, 5.6, 11.6]);
+      spill(bx - Math.cos(yaw) * 15, bz + Math.sin(yaw) * 15, 34, 11);
+    }
+    // Loose peas in little clusters everywhere.
+    for (let c = 0; c < 26; c++) spill(R(-290, 340), R(-370, 190), 5, 5);
+    const pm = peas.done();
+    if (pm) {
+      pm.castShadow = true;
+      group.add(pm);
+    }
+
+    // Ice-cream cones standing point-down in the frost.
+    const cone = new THREE.ConeGeometry(2.7, 8, 8);
+    const scoop = new THREE.IcosahedronGeometry(1, 1);
+    let cones = 0;
+    for (let tries = 0; tries < 1400 && cones < 46; tries++) {
+      const s = R(0.8, 1.7);
+      const x = R(-290, 340), z = R(-370, 190);
+      if (!place(x, z, 5.5 * s)) continue;
+      cones++;
+      shaded.at(x, z, R(0, 6.28), s);
+      shaded.add(cone, 0xe0a85a, [0, 4, 0], [Math.PI, 0, 0]);
+      shaded.add(cyl10, 0xc98f43, [0, 7.7, 0], [0, 0, 0], [2.85, 0.7, 2.85]);
+      shaded.add(scoop, pick(flavors), [0, 9.6, 0], [0, R(0, 3), 0], [3.3, 2.9, 3.3]);
+      if (rnd() < 0.6) shaded.add(scoop, pick(flavors), [R(-0.4, 0.4), 13, R(-0.4, 0.4)], [0, R(0, 3), 0], [2.6, 2.4, 2.6]);
+      if (rnd() < 0.35) shaded.add(ico0, 0xe8243a, [0, 15.6, 0], [0, 0, 0], 0.8);
+    }
+
+    // Popsicles planted stick-down.
+    const popTop = new THREE.CylinderGeometry(1, 1, 1, 10, 1, false, 0, Math.PI);
+    scatter(30, -290, 340, -370, 190, () => R(3, 4.5), (x, z) => {
+      const s = R(1, 2.1);
+      const col = pick([0xff5a7a, 0xffa21f, 0x5ad1ff, 0xa06cff, 0x6fe08a, 0xfff06b]);
+      shaded.at(x, z, R(0, 6.28), s);
+      shaded.add(box, 0xe2b877, [0, 1.6, 0], [0, 0, 0], [0.8, 3.2, 0.32]);
+      shaded.add(box, col, [0, 5.4, 0], [0, 0, 0], [3.2, 4.6, 1.3]);
+      shaded.add(popTop, col, [0, 7.7, 0], [Math.PI / 2, Math.PI / 2, 0], [1.6, 1.3, 1.6], 'YXZ');
+      shaded.add(box, new THREE.Color(col).lerp(new THREE.Color(0xffffff), 0.45).getHex(), [0, 4.2, 0], [0, 0, 0], [3.24, 1.1, 1.34]);
+    });
+
+    // Ice cubes, some stacked.
+    const cubes = new Inst(box, whiteInst, 150);
+    scatter(96, -300, 350, -380, 200, () => R(2, 5.5), (x, z, r) => {
+      const s = r * 1.3;
+      cubes.add([x, s / 2 - 0.1, z], [0, R(0, 6.28), 0], s, pick(iceBlues));
+      if (rnd() < 0.3) cubes.add([x + R(-0.8, 0.8), s + s * 0.3 - 0.1, z + R(-0.8, 0.8)], [0, R(0, 6.28), 0], s * 0.6, pick(iceBlues));
+    });
+    const cb = cubes.done();
+    if (cb) {
+      cb.castShadow = true;
+      group.add(cb);
+    }
+
+    // Frost patches on the floor.
+    const disc = new THREE.CircleGeometry(1, 12);
+    scatter(34, -290, 340, -370, 190, () => R(5, 11), (x, z, r) => {
+      flat.at(x, z, R(0, 6.28), 1, 0.04);
+      flat.add(disc, pick([0xffffff, th.ground2, 0xe4f3fb, 0xf4fbff]), [0, 0, 0], [-Math.PI / 2, 0, 0], [r, r * R(0.6, 0.9), 1]);
+    }, false);
+
+    // Icebergs on the horizon.
+    const berg = new THREE.ConeGeometry(1, 1, 6, 1);
+    berg.translate(0, 0.5, 0);
+    {
+      const p = berg.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+        const k = 0.75 + 0.5 * hash3(Math.round(x * 20), Math.round(y * 5), Math.round(z * 20));
+        p.setXYZ(i, x * k, y, z * k);
+      }
+      berg.computeVertexNormals();
+    }
+    const hazeA = new THREE.Color(th.fog).lerp(new THREE.Color(0x7fc4ee), 0.45).getHex();
+    const hazeB = new THREE.Color(th.fog).lerp(new THREE.Color(0xa4dcf5), 0.35).getHex();
+    const BC = { x: 25, z: -95 };
+    const nb = 24;
+    for (let k = 0; k < nb; k++) {
+      const a = (k / nb) * Math.PI * 2 + R(-0.1, 0.1);
+      const d = R(500, 620);
+      solid.at(BC.x + Math.cos(a) * d, BC.z + Math.sin(a) * d, R(0, 6));
+      const r = R(60, 130);
+      solid.add(berg, k % 2 ? hazeA : hazeB, [0, -4, 0], [0, 0, 0], [r, R(70, 150), r]);
+    }
+
+    // Cold mist drifting overhead.
+    for (let k = 0; k < 3; k++) {
+      const b = new Batch();
+      const puffs = 5 + Math.floor(rnd() * 3);
+      const sz = R(0.8, 1.3);
+      for (let p = 0; p < puffs; p++)
+        b.add(ico1, 0xffffff, [(p - puffs / 2) * 14 * sz + R(-4, 4), R(-3, 5), R(-8, 8)], [0, R(0, 3), 0], [R(12, 20) * sz, R(6, 9) * sz, R(11, 16) * sz]);
+      const cm = b.build(mat('cloud', () => new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1, emissive: 0x9aa8b4 })));
+      if (!cm) continue;
+      cm.name = 'cloud';
+      const bx = R(-500, 500);
+      cm.position.set(bx, R(85, 120), R(-350, 150));
+      cm.userData = { bx, sp: R(1.5, 3.5) };
+      ud.clouds.push(cm);
+      group.add(cm);
+    }
+
+    // Meltwater beside every 'kill' stretch, with ice floes sitting on it.
+    const pos: number[] = [];
+    const nor: number[] = [];
+    const pt = (i: number, lat: number): V3 => [track.x[i] - track.tz[i] * lat, 0, track.z[i] + track.tx[i] * lat];
+    const WATER = 26;
+    const floe = new THREE.CircleGeometry(1, 6);
+    for (let i = 0; i < n; i++) {
+      if (!kill[i]) continue;
+      const j = (i + 1) % n;
+      for (const side of [1, -1]) {
+        const a0 = side * (track.w[i] / 2 + 2.4), b0 = side * (track.w[i] / 2 + WATER);
+        const a1 = side * (track.w[j] / 2 + 2.4), b1 = side * (track.w[j] / 2 + WATER);
+        const p0 = pt(i, a0), p1 = pt(i, b0), p2 = pt(j, b1), p3 = pt(j, a1);
+        // Wind both sides so the top faces up; a back face would be lit from below and go dark.
+        for (const v of side < 0 ? [p0, p2, p1, p0, p3, p2] : [p0, p1, p2, p0, p2, p3]) {
+          pos.push(v[0], 0, v[2]);
+          nor.push(0, 1, 0);
+        }
+        if (i % 6 === 0) {
+          const f = pt(i, side * (track.w[i] / 2 + R(6, WATER - 5)));
+          const r = R(1.6, 3.6);
+          flat.at(f[0], f[2], R(0, 6.28), 1, 0.07);
+          flat.add(floe, pick([0xffffff, 0xe6f8ff, 0xd4f1ff]), [0, 0, 0], [-Math.PI / 2, 0, 0], [r, r * R(0.6, 1), 1]);
+        }
+      }
+    }
+    if (pos.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+      const m = new THREE.Mesh(
+        g,
+        mat('meltwater', () => new THREE.MeshStandardMaterial({ color: th.kill, emissive: th.kill, emissiveIntensity: 0.25, roughness: 0.15, side: THREE.DoubleSide })),
+      );
+      m.name = 'meltwater';
+      m.position.y = 0.02;
+      m.frustumCulled = false;
       group.add(m);
     }
   }

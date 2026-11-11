@@ -10,6 +10,8 @@ Crunch Rally is an original multiplayer kart racer for the browser and phones. L
 | Look | Low-poly 3D in Three.js. Every model is built in code, with no model or image files |
 | Platforms | Desktop (keyboard or gamepad) and phones (touch). The smallest supported screens are 640x360 and 360x640 |
 | Online | Rooms with 4-letter codes, up to 8 racers, CPUs fill empty seats. No public matchmaking yet |
+| Solo first | Most visitors arrive alone, so solo goals (cups, time trials, medals) come before more multiplayer features |
+| Ghosts | Time-trial ghosts replay recorded positions, not inputs, so the physics doesn't have to be deterministic |
 | Hosting | crunch.parbs.online: one container on the Debian VM behind Scrap Riot's Cloudflare Tunnel, like Permafrost |
 | Netcode | Your own kart is simulated in your browser and reported to the server 20 times a second. The server owns CPUs, crates, items, abilities, hits, standings and the finish. Other karts are drawn 100 ms in the past and interpolated |
 
@@ -61,53 +63,75 @@ Crunch Rally is an original multiplayer kart racer for the browser and phones. L
 - **Slipstream** (from v0.2): stay right behind another kart for 1.4 s to get a 1 s boost. Wind lines show while you're tucked in.
 - **CPU difficulty** (from v0.2): Easy, Normal or Hard in the lobby.
 
-## v0.2: feel and fairness (next)
+## v0.2: feel, fairness and a third track (built, not released yet)
 
-These are the most fun for the least work. Most come from what makes the classic kart racers feel good.
+Built on 2026-11-09 and waiting for a playtest before it ships. docs/HANDOFF.md has the details and what was checked.
 
-- **Playtest pass:** tune drift charge times, turn rates, wall bounce, the item odds table and the ability charge rate. Sims say the racers are now roughly even, but no human has played yet.
-- **Hold items behind you:** hold the item button to trail a Butter Pat or Jawbreaker behind you as a shield, and let go to drop or throw it.
-- **Throw items backward:** hold down or brake while firing.
-- **Touch assists:** optional auto-drift (drift starts when you steer hard) and optional tilt steering.
-- **Rematch flow:** a "Race again" button on results that keeps the room. Track voting: everyone votes and a random vote wins.
-- **Podium:** a short podium scene with the top 3 mascots.
-- **Server checks** on reported speed and laps, beyond the current teleport check.
-- **Rejoin a room after a short disconnect** instead of a CPU keeping your kart.
-- **Remote kart sounds:** engine and drift sounds for nearby karts, not only your own.
+- **Freezer Aisle,** a third track with an ice sweeper, meltwater, climbing hairpins and a popsicle-stick bridge.
+- **Road surfaces:** tracks can mark stretches as ice. Later tracks add conveyor belts and hot griddles the same way.
+- **Hold items behind you:** hold the item button to trail a Butter Pat or Jawbreaker as a shield, and let go to drop or throw it.
+- **Throw a Jawbreaker backward:** hold down or brake while letting go.
+- **Reconnect:** a dropped connection or a page refresh keeps your seat for 25 s, and a CPU drives meanwhile.
+- **Race again** on the results screen, and **track votes** drawn from a hat.
+- **Snack Cup:** one race on every track with points 15/12/10/8/6/4/2/1 and a final podium (moved up from v0.3).
+- **Podium** with the top three on cake tiers.
+- **Game feel:** speed-scaled camera, speed lines, tyre smoke, bigger drift sparks, boost bursts, landing dust, squash and stretch, stars over spun karts.
+- **Sound:** rival engines, a tune per track, faster music on the final lap, separate music and effects volumes.
+- **Settings panel:** volumes, camera shake, speed effects, fullscreen.
+- **Touch assists:** optional auto-drift, optional tilt steering, steering on either side, haptics.
+- **Kernel Pop** reads properly from behind.
+- **Abilities charge faster** by themselves, about one every 50 s instead of every 80 s.
 
-## v0.3: more to race
+Still open from the original v0.2 list:
 
-- **Grand Prix cups:** 4 races, with points 15/12/10/8/6/4/2/1 and a final podium.
-- **New tracks** (2-3 per release):
-  - **Freezer Aisle:** ice-cream ice with slippery patches, popsicle-stick bridges and frozen-pea hazards.
+- **Playtest pass:** tune drift charge times, turn rates, wall bounce, ice grip, the camera, the item odds table and the sound levels. No human has played yet. This is the first thing to do.
+- **Server checks** on reported speed and laps moved to "Later", next to ranked play. They don't matter in friends' rooms.
+
+## v0.3: reasons to come back alone
+
+Most visitors will arrive alone, so solo play needs a goal before more multiplayer features do.
+
+- **Time trial** with ghosts. Record the kart's position 20 times a second and replay it. This needs no deterministic replay, so it's much less work than recording inputs.
+- **Best times per track,** saved in the browser first.
+- **Medal times** per track (bronze, silver, gold) set from CPU laps, so there's a target on day one.
+- **Rear-view camera** on a held button (the input already exists).
+- **First-race hints:** three or four prompts the first time you play ("hold DRIFT in a bend", "let go to boost").
+- **Invite link preview:** a title, description and picture when a room link is pasted into a chat.
+
+## v0.4: more to race
+
+- **New tracks** (2 per release), each built on a new surface:
   - **Conveyor Sushi Bar:** conveyor belts that push karts, and chopstick gates that open and close.
-  - **Vending Machine Tower:** a vertical climb through a giant vending machine, with coil spirals and a drop chute shortcut.
   - **Midnight Diner:** a night track with neon, a jukebox and a griddle section that's hot to touch.
-- **Mirror mode** and a faster "Extra Crispy" speed class.
+  - **Vending Machine Tower:** a vertical climb through a giant vending machine, with coil spirals and a drop chute shortcut.
 - **Shortcuts on existing tracks,** some of which need a boost to make.
+- **Moving hazards:** rolling frozen peas on Freezer Aisle, a salsa geyser on Nacho Volcano.
+- **Mirror mode** and a faster "Extra Crispy" speed class.
+- **Snack Cup grows** to named cups of four tracks once there are eight tracks.
 
-## v0.4: battle mode
+## v0.5: battle mode
 
-- **Crumb Battle** in small arenas: each racer has 3 crumbs, a hit knocks one off, and the last kart with crumbs wins.
+- **Topping Battle** in small arenas: each racer has 3 toppings, a hit knocks one off, and the last kart with toppings wins.
 - **Golden Pretzel:** hold the pretzel for 30 s total to win. A hit makes you drop it.
 - **Two arena maps:** Lunchbox and Bakery Rooftop.
 
-## v0.5: time trials and dailies
+## v0.6: dailies and leaderboards
 
-- **Time trial** with ghost replays. Record inputs, replay them deterministically, and race your best ghost.
 - **Daily challenge:** a fixed track, racer and conditions each day, with a leaderboard, like Rift Daily.
-- **Server-side best times per track** (SQLite, like Permafrost).
+- **Server-side best times per track** (SQLite, like Permafrost), with the top ghost to race against.
 
-## v0.6: make it yours
+## v0.7: make it yours
 
-- **Kart cosmetics:** paint, wheels, horns, exhaust trails and decals, unlocked with Crumbs earned by racing. There are no stat changes, so it stays fair.
+- **Kart cosmetics:** paint, wheels, horns, exhaust trails and decals, unlocked with Tokens earned by racing. There are no stat changes, so it stays fair.
 - **Profile code** (like Permafrost) so unlocks follow you between devices, with no accounts or passwords.
-- **Challenges:** "hit 3 rivals with Jawbreakers" and similar, which award Crumbs.
+- **Challenges:** "hit 3 rivals with Jawbreakers" and similar, which award Tokens.
 
-## v0.7: Crunch pickups
+## v0.8: Crunch pickups
 
-- **Crunch pickups:** collectible crumbs scattered along the racing line. Holding 10 makes your items Extra Crispy. Jawbreakers get bigger, Taffy turns faster and Butter becomes a slick.
-- **Top speed bonus:** a small top-speed bonus per crumb held, all lost when you're hit.
+- **Crunch pickups:** collectible sprinkles scattered along the racing line. Holding 10 makes your items Extra Crispy. Jawbreakers get bigger, Taffy turns faster and Butter becomes a slick.
+- **Top speed bonus:** a small top-speed bonus per sprinkle held, all lost when you're hit.
+
+The roadmap used to call three different things "crumbs": battle lives, the unlock currency and these pickups. They are now toppings, Tokens and sprinkles.
 
 ## Later
 
@@ -119,13 +143,17 @@ These are the most fun for the least work. Most come from what makes the classic
 - **Team races** (2v2 or 4v4) with team colors and team slipstreams.
 - **Public quick match,** once there are enough players to fill it.
 - **Spectating** a race in progress, plus a camera that follows the leader after you finish.
-- **Ranked rating and seasons.**
+- **Ranked rating and seasons,** with server checks on reported speed and laps.
+- **Rooms that survive a server restart,** so a deploy doesn't end races.
 - **Adventure mode:** a hub world, boss races against giant mascots, and keys to unlock tracks.
-- **Better art:** smoother karts, more crowd and track props, and weather (rain on Picnic Park).
+- **Better art:** more crowd and track props, and weather (rain on Picnic Park).
+- **Install as an app** on phones (home-screen icon, fullscreen by default).
 
-## Known issues and limits (v0.1)
+## Known issues and limits
 
 - **Trusted positions:** your own kart's position is trusted within limits, so a modified page could cheat. That's fine for friends' rooms. Ranked play would need server checks.
 - **Lag:** on a laggy connection, hits land up to about 150 ms after you'd expect.
-- **Low frame rates:** the page runs its own kart physics per frame. Below 20 fps (very old phones) it plays in slow motion.
-- **No ground collision:** there's no collision with the bridge from below. Nothing tall drives under it yet.
+- **Low frame rates:** below 20 fps (very old phones) the game plays in slow motion.
+- **Server restarts** end races in progress. Reconnect only covers dropped connections and page refreshes.
+- **No ground collision:** there's no collision with a bridge from below. Nothing tall drives under one yet.
+- **CPUs never fall off:** they don't fall into salsa or meltwater, so drop-offs only threaten players.

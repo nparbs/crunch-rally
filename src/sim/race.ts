@@ -16,7 +16,7 @@ import { botThink, newBrain, type Brain, type CpuLevel } from './bot';
 export const DT = 1 / 60;
 export const COUNTDOWN = 3.2;
 const BOX_RESPAWN = 2.2;
-const METER_PASSIVE = 0.012;
+const METER_PASSIVE = 0.02; // a full meter about every 50 s with no drifting or hits
 export const METER_DRIFT = [0, 0.09, 0.16, 0.25];
 const METER_HIT = 0.15;
 const FINISH_GRACE = 45; // seconds after the first player finishes before the race closes
@@ -37,6 +37,7 @@ export interface Obj {
   age: number;
   si: number;
   target: string;
+  held: boolean; // trailing behind its owner's kart as a shield
 }
 
 export interface Box {
@@ -63,6 +64,20 @@ export interface Racer extends Entrant {
   brain: Brain | null;
   lastReport: number;
   rolling: number; // item roulette time left; item is hidden until it ends
+  held: number; // id of the item object trailing behind the kart, or 0
+  holds: boolean; // a CPU that likes to trail its items as a shield
+}
+
+/** Items that can be trailed behind the kart by holding the item button. */
+export const HOLDABLE: readonly ItemId[] = ['butter', 'jawbreaker'];
+const HOLD_CHANCE: Record<CpuLevel, number> = { easy: 0, normal: 0.45, hard: 0.9 };
+
+/** What a page needs to pick a race back up after a dropped connection. */
+export interface Resume {
+  time: number;
+  kart: Kart;
+  item: ItemId | null;
+  count: number;
 }
 
 export type RaceEvent =
@@ -108,7 +123,7 @@ export const enum Flag {
 export interface Snapshot {
   t: number;
   k: (string | number)[][]; // [id, x, y, z, h, speed, drift, tier, flags, place, lap, meter]
-  o: (number | string)[][]; // [id, kind, x, y, z]
+  o: (number | string)[][]; // [id, kind, x, y, z, owner?]; an owner means it's trailing behind that kart
   b: string; // '1' = crate ready, per crate
 }
 
@@ -142,7 +157,7 @@ export class Race {
   private grapIds = new Map<string, string>();
   results: Result[] = [];
 
-  constructor(trackId: string, laps: number, entrants: Entrant[], seed: number, private emit: (e: RaceEvent) => void, cpu: CpuLevel = 'normal') {
+  constructor(trackId: string, laps: number, entrants: Entrant[], seed: number, private emit: (e: RaceEvent) => void, private cpu: CpuLevel = 'normal') {
     this.track = getTrack(trackById(trackId));
     this.pads = padsFor(this.track);
     this.laps = laps;
@@ -153,7 +168,9 @@ export class Race {
       const r: Racer = {
         ...e, kart, input: { throttle: 0, steer: 0, drift: false }, item: null, count: 0, meter: 0,
         place: slot, brain: e.bot ? newBrain(this.rand, cpu) : null, lastReport: 0, rolling: 0,
+        held: 0, holds: false,
       };
+      r.holds = e.bot && this.rand() < HOLD_CHANCE[cpu];
       if (r.brain) kart.mul = r.brain.skill;
       this.racers.push(r);
     });
@@ -233,6 +250,7 @@ export class Race {
         if (draft) ev.push(draft);
         for (const e of ev) if (e.k === 'mt') r.meter = Math.min(1, r.meter + METER_DRIFT[e.tier]);
         if (think.useItem) this.useItem(r.id);
+        else if (r.holds && r.item && !r.held && r.rolling <= 0) this.holdItem(r.id);
         if (think.useAbility) this.useAbility(r.id);
       } else {
         tickTimers(k, dt);
@@ -299,8 +317,20 @@ export class Race {
     const r = this.racer(id);
     if (!r || r.bot) return;
     r.bot = true;
-    r.brain = newBrain(this.rand);
+    r.brain = newBrain(this.rand, this.cpu);
     r.kart.mul = r.brain.skill;
+  }
+
+  /** A player came back after a dropped connection: hand their kart back and say where it is now. */
+  giveBack(id: string): Resume | null {
+    const r = this.racer(id);
+    if (!r || !r.brain || this.phase === 'done') return null;
+    r.bot = false;
+    r.brain = null;
+    r.kart.mul = 1;
+    r.input = { throttle: 0, steer: 0, drift: false };
+    r.lastReport = this.time;
+    return { time: this.time, kart: { ...r.kart }, item: r.rolling > 0 ? null : r.item, count: r.count };
   }
 
   private rank(): void {
@@ -355,14 +385,58 @@ export class Race {
     });
   }
 
-  useItem(id: string): void {
+  /** Start trailing a Butter Pat or Jawbreaker behind the kart. It blocks one hit from behind. */
+  holdItem(id: string): void {
+    const r = this.racer(id);
+    if (!r || !r.item || r.held || r.rolling > 0 || this.phase !== 'racing') return;
+    if (!HOLDABLE.includes(r.item) || r.kart.fallT > 0 || r.kart.spinT > 0 || r.kart.finished) return;
+    const k = r.kart;
+    const o = this.spawn(r.item as ObjKind, r.id, k.x, k.y, k.z, 0, 0, r.item === 'butter' ? 1.2 : 0.8, 40);
+    o.held = true;
+    r.held = o.id;
+    this.trail(o, k);
+  }
+
+  private trail(o: Obj, k: Kart): void {
+    o.x = k.x - Math.cos(k.h) * 2.5;
+    o.z = k.z - Math.sin(k.h) * 2.5;
+    o.y = k.y + (o.kind === 'jawbreaker' ? 0.6 : 0);
+    o.si = k.si;
+  }
+
+  /** The trailing item is gone (it blocked something, or its owner was knocked about). */
+  private spendHeld(r: Racer): void {
+    r.held = 0;
+    r.count--;
+    if (r.count <= 0) r.item = null;
+    this.emit({ k: 'item', id: r.id, item: r.item, count: r.count, roll: 0 });
+  }
+
+  /** `back` throws a Jawbreaker behind you instead of ahead. */
+  useItem(id: string, back = false): void {
     const r = this.racer(id);
     if (!r || !r.item || r.rolling > 0 || this.phase !== 'racing' || r.kart.fallT > 0) return;
     const k = r.kart;
     const fx = Math.cos(k.h), fz = Math.sin(k.h);
+    if (r.held) {
+      // Let go of the trailing item: butter stays where it is, a jawbreaker is thrown.
+      const o = this.objs.find((q) => q.id === r.held);
+      if (o) {
+        o.held = false;
+        o.age = 0;
+        if (o.kind === 'butter') o.life = 40;
+        else {
+          this.objs.splice(this.objs.indexOf(o), 1);
+          this.throwJawbreaker(r, back);
+        }
+        this.spendHeld(r);
+        return;
+      }
+      r.held = 0;
+    }
     switch (r.item) {
       case 'jawbreaker':
-        this.spawn('jawbreaker', r.id, k.x + fx * 2.6, k.y + 0.5, k.z + fz * 2.6, fx * 44 + fx * Math.max(0, k.speed) * 0.4, fz * 44 + fz * Math.max(0, k.speed) * 0.4, 0.8, 7);
+        this.throwJawbreaker(r, back);
         break;
       case 'taffy': {
         const ahead = this.racers.find((o) => o.place === r.place - 1);
@@ -389,6 +463,16 @@ export class Race {
     r.count--;
     if (r.count <= 0) r.item = null;
     this.emit({ k: 'item', id: r.id, item: r.item, count: r.count, roll: 0 });
+  }
+
+  private throwJawbreaker(r: Racer, back: boolean): void {
+    const k = r.kart;
+    const fx = Math.cos(k.h), fz = Math.sin(k.h);
+    if (back) this.spawn('jawbreaker', r.id, k.x - fx * 2.6, k.y + 0.5, k.z - fz * 2.6, -fx * 30, -fz * 30, 0.8, 7);
+    else {
+      const v = 44 + Math.max(0, k.speed) * 0.4;
+      this.spawn('jawbreaker', r.id, k.x + fx * 2.6, k.y + 0.5, k.z + fz * 2.6, fx * v, fz * v, 0.8, 7);
+    }
   }
 
   useAbility(id: string): void {
@@ -471,10 +555,13 @@ export class Race {
   }
 
   private spawn(kind: ObjKind, owner: string, x: number, y: number, z: number, vx: number, vz: number, r: number, life: number): Obj {
-    const o: Obj = { id: this.nextObj++, kind, owner, x, y, z, vx, vz, r, life, age: 0, si: -1, target: '' };
+    const o: Obj = { id: this.nextObj++, kind, owner, x, y, z, vx, vz, r, life, age: 0, si: -1, target: '', held: false };
     o.si = this.track.locate(x, z, -1, y).i;
+    if (this.objs.length >= 80) {
+      const old = this.objs.findIndex((q) => !q.held && (q.kind === 'butter' || q.kind === 'flame'));
+      if (old >= 0) this.objs.splice(old, 1);
+    }
     this.objs.push(o);
-    if (this.objs.length > 80) this.objs.splice(this.objs.findIndex((q) => q.kind === 'butter' || q.kind === 'flame'), 1);
     return o;
   }
 
@@ -495,9 +582,13 @@ export class Race {
     for (let i = this.objs.length - 1; i >= 0; i--) {
       const o = this.objs[i];
       o.age += dt;
-      o.life -= dt;
+      if (!o.held) o.life -= dt;
       let dead = o.life <= 0;
-      if (o.kind === 'jawbreaker' || o.kind === 'taffy' || o.kind === 'rocket') {
+      const holder = o.held ? this.racer(o.owner) : undefined;
+      if (o.held) {
+        if (holder && holder.held === o.id && holder.kart.fallT <= 0 && !holder.kart.finished) this.trail(o, holder.kart);
+        else dead = true;
+      } else if (o.kind === 'jawbreaker' || o.kind === 'taffy' || o.kind === 'rocket') {
         if (o.kind !== 'jawbreaker') this.steerSeeker(o, dt);
         o.x += o.vx * dt;
         o.z += o.vz * dt;
@@ -523,7 +614,7 @@ export class Race {
       if (!dead) {
         for (const r of this.racers) {
           const k = r.kart;
-          if (r.id === o.owner && o.age < (o.kind === 'butter' || o.kind === 'puddle' || o.kind === 'stink' || o.kind === 'flame' ? 99 : 0.6)) continue;
+          if (r.id === o.owner && (o.held || o.age < (o.kind === 'butter' || o.kind === 'puddle' || o.kind === 'stink' || o.kind === 'flame' ? 99 : 0.6))) continue;
           if (o.kind === 'rocket' && r.id !== o.target) continue;
           if (k.fallT > 0) continue;
           const rr = o.r + 1.1;
@@ -548,7 +639,7 @@ export class Race {
         // Projectiles and traps knock each other out.
         for (const p of this.objs) {
           if (p === o || (p.kind !== 'jawbreaker' && p.kind !== 'taffy' && p.kind !== 'butter')) continue;
-          if (o.kind === 'butter' && p.kind === 'butter') continue;
+          if ((o.kind === 'butter' && p.kind === 'butter') || (o.held && p.held)) continue;
           if (Math.hypot(p.x - o.x, p.z - o.z) < o.r + p.r) {
             dead = true;
             p.life = 0;
@@ -557,7 +648,10 @@ export class Race {
           }
         }
       }
-      if (dead) this.objs.splice(i, 1);
+      if (dead) {
+        if (o.held && holder && holder.held === o.id) this.spendHeld(holder);
+        this.objs.splice(i, 1);
+      }
     }
   }
 
@@ -588,6 +682,16 @@ export class Race {
     if (res === 'blocked') this.emit({ k: 'blocked', id: r.id, x: k.x, z: k.z });
     if (res !== 'hit') return;
     this.emit({ k: 'hit', id: r.id, kind, by, x: k.x, z: k.z });
+    if (r.held && (kind === 'spin' || kind === 'pop')) {
+      // Knocked about: a trailing butter pat is left on the road, a jawbreaker is lost.
+      const o = this.objs.find((q) => q.id === r.held);
+      this.spendHeld(r);
+      if (o) {
+        o.held = false;
+        o.age = 0;
+        o.life = o.kind === 'butter' ? 40 : 0;
+      }
+    }
     const attacker = this.racer(by);
     if (attacker && attacker !== r && (kind === 'spin' || kind === 'pop')) attacker.meter = Math.min(1, attacker.meter + METER_HIT);
   }
@@ -614,7 +718,7 @@ export class Race {
         if (k.finished) f |= Flag.Finished;
         return [r.id, r2(k.x), r2(k.y), r2(k.z), r2(k.h), r2(k.speed), k.drift, k.tier, f, r.place, k.lap, r2(r.meter)];
       }),
-      o: this.objs.map((o) => [o.id, o.kind, r2(o.x), r2(o.y), r2(o.z)]),
+      o: this.objs.map((o) => (o.held ? [o.id, o.kind, r2(o.x), r2(o.y), r2(o.z), o.owner] : [o.id, o.kind, r2(o.x), r2(o.y), r2(o.z)])),
       b: this.boxes.map((b) => (b.t > 0 ? '0' : '1')).join(''),
     };
   }

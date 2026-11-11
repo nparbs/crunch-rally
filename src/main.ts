@@ -4,15 +4,17 @@ import '@fontsource/lilita-one/400.css';
 import './ui/style.css';
 import { sfx, type SfxName } from './audio/sfx';
 import { RaceClient, type ClientEvent } from './game/raceClient';
-import { isTouch, mountTouch, readControls } from './game/input';
-import { LocalLink, WsLink, hello, type Link } from './net/link';
+import { buzz, isTouch, mountTouch, readControls } from './game/input';
+import { onPrefs, prefs } from './game/prefs';
+import { LocalLink, WsLink, hello, savedSession, type Link } from './net/link';
 import { EMOTES, type PlayerInfo, type RoomSettings, type ServerMsg } from './net/protocol';
+import { mountSettings } from './ui/settings';
 import { World, TIER_COLORS } from './render/world';
 import { ABILITIES, CHARACTERS, charById } from './sim/characters';
 import { ITEMS, type ItemId } from './sim/items';
-import type { Result } from './sim/race';
+import { HOLDABLE, type Result, type Resume } from './sim/race';
 import { CPU_LEVELS, type CpuLevel } from './sim/bot';
-import { TRACKS } from './sim/tracks';
+import { TRACKS, trackById } from './sim/tracks';
 
 declare const __APP_VERSION__: string;
 
@@ -50,6 +52,51 @@ let screen: 'title' | 'lobby' | 'race' = 'title';
 let paused = false;
 let results: Result[] | null = null;
 let titleError = '';
+let podiumOn = false; // the podium scene is showing instead of the race
+let podiumTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Which tune plays on which track. */
+const TUNE: Record<string, number> = { picnic: 0, freezer: 1, nacho: 2 };
+
+// Saved settings drive the sound levels and the camera effects.
+function applyPrefs(): void {
+  sfx.setVolume(prefs.master);
+  sfx.setMusicVolume(prefs.music);
+  sfx.setSfxVolume(prefs.sfx);
+  world.shakeScale = prefs.shake ? 1 : 0;
+  world.speedFx = prefs.speedFx;
+}
+applyPrefs();
+onPrefs(applyPrefs);
+
+function openSettings(): void {
+  if (ui.querySelector('.overlay.set')) return;
+  const el = document.createElement('div');
+  el.className = 'overlay set';
+  el.innerHTML = `<div class="panel"><h2>Settings</h2><div class="set-body"></div>
+    <div class="lobby-actions"><button class="btn go" id="setdone">Done</button></div></div>`;
+  ui.appendChild(el);
+  const off = mountSettings(el.querySelector<HTMLElement>('.set-body')!, { touch: isTouch() });
+  el.querySelector<HTMLButtonElement>('#setdone')!.onclick = () => {
+    off();
+    el.remove();
+  };
+}
+
+/** A banner while an online room's connection is being won back. */
+function netBanner(on: boolean): void {
+  let el = document.getElementById('net');
+  if (!on) {
+    el?.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'net';
+    el.textContent = 'Connection lost. Reconnecting…';
+    document.body.appendChild(el);
+  }
+}
 
 const ITEM_ICON: Record<ItemId, string> = { jawbreaker: '🔴', taffy: '🍬', butter: '🧈', espresso: '☕', gum: '🫧', sugarCrash: '🍭' };
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
@@ -67,6 +114,8 @@ function showTitle(): void {
   screen = 'title';
   rc = null;
   results = null;
+  endPodium();
+  sfx.stopRivals();
   document.body.classList.remove('racing');
   world.showPreview(profile.char);
   sfx.stopEngine();
@@ -90,8 +139,8 @@ function showTitle(): void {
         <button class="btn" id="create">Create a room</button>
         <div class="row"><input class="field code-in grow" id="code" maxlength="4" placeholder="CODE" value="${esc(code.toUpperCase())}" /><button class="btn alt" id="join">Join</button></div>
         <div class="err">${esc(titleError)}</div>
-        <div class="panel keys">${isTouch() ? 'Drag on the left to steer. Hold <b>GAS</b> to drive (hold it as GO! lands for a rocket start). Slide onto <b>DRIFT</b> while turning, let go for a boost.' : '<kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> or <kbd>WASD</kbd> drive · <kbd>Space</kbd> hop / drift (hold while turning, let go to boost) · <kbd>E</kbd> item · <kbd>Q</kbd> ability · <kbd>1</kbd>-<kbd>8</kbd> emotes · gamepads work too'}</div>
-        <div class="foot">v${__APP_VERSION__} · <a href="https://github.com/nparbs/crunch-rally" target="_blank" rel="noopener">source</a></div>
+        <div class="panel keys">${isTouch() ? 'Drag on the left to steer. Hold <b>GAS</b> to drive (hold it as GO! lands for a rocket start). Slide onto <b>DRIFT</b> while turning, let go for a boost. Hold <b>ITEM</b> to trail a Butter Pat or Jawbreaker behind you as a shield.' : '<kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> or <kbd>WASD</kbd> drive · <kbd>Space</kbd> hop / drift (hold while turning, let go to boost) · <kbd>E</kbd> item (hold to trail it behind you as a shield; let go with <kbd>↓</kbd> held to throw it backward) · <kbd>Q</kbd> ability · <kbd>1</kbd>-<kbd>8</kbd> emotes · gamepads work too'}</div>
+        <div class="foot"><a href="#" id="settings">Settings</a> · v${__APP_VERSION__} · <a href="https://github.com/nparbs/crunch-rally" target="_blank" rel="noopener">source</a></div>
       </div>
     </div>`;
   titleError = '';
@@ -122,6 +171,10 @@ function showTitle(): void {
   };
   ui.querySelector<HTMLButtonElement>('#join')!.onclick = join;
   codeIn.onkeydown = (e) => e.key === 'Enter' && join();
+  ui.querySelector<HTMLAnchorElement>('#settings')!.onclick = (e) => {
+    e.preventDefault();
+    openSettings();
+  };
 }
 
 function setTitleError(msg: string): void {
@@ -146,8 +199,14 @@ function connect(l: Link): void {
   link = l;
   sfx.play('click');
   l.onMessage = onMessage;
+  l.onStatus = (st) => {
+    if (link !== l) return;
+    netBanner(st === 'reconnecting');
+    if (st === 'ok') sfx.play('reconnect');
+  };
   l.onClose = (reason) => {
     if (link !== l) return;
+    netBanner(false);
     link = null;
     room = null;
     titleError = reason;
@@ -157,6 +216,7 @@ function connect(l: Link): void {
 }
 
 function leave(): void {
+  netBanner(false);
   link?.close();
   link = null;
   room = null;
@@ -182,11 +242,14 @@ function onMessage(m: ServerMsg): void {
       const first = !room;
       room = m;
       if (!link?.local && first) history.replaceState(null, '', `?room=${m.code}`);
-      if (screen !== 'race') showLobby();
+      // Back from a dropped connection to find the race already over: return to the lobby.
+      const stale = screen === 'race' && !results && !m.players.find((p) => p.id === m.you)?.racing;
+      if (stale) toLobby();
+      else if (screen !== 'race') showLobby();
       break;
     }
     case 'race':
-      startRace(m.track, m.laps, m.entrants);
+      startRace(m.track, m.laps, m.entrants, m.resume);
       break;
     case 'snap':
       rc?.snapshot(m.s);
@@ -206,11 +269,20 @@ function showLobby(): void {
   if (!room || !link) return;
   screen = 'lobby';
   document.body.classList.remove('racing');
-  if (!world['preview']) world.showPreview(myChar());
+  if (!world.hasPreview) world.showPreview(myChar());
   const solo = link.local;
   const host = room.host === room.you;
   const s = room.settings;
   const inRace = room.phase === 'race';
+  const cup = room.cup;
+  const cupOn = !!s.cup;
+  const midCup = cupOn && !!cup && cup.round > 0 && cup.round < cup.tracks.length;
+  const myVote = room.players.find((p) => p.id === room!.you)?.vote ?? '';
+  const votesFor = (id: string) => room!.players.filter((p) => p.vote === id && p.id !== room!.host).length;
+  const canVote = !host && !cupOn;
+  const trackLabel = cupOn
+    ? midCup ? `Snack Cup: race ${cup!.round + 1} of ${cup!.tracks.length} is ${esc(trackById(cup!.tracks[cup!.round]).name)}` : `Snack Cup: one race on every track, starting here${host ? '' : ' (the host picks)'}`
+    : host ? (solo || room.players.length < 2 ? 'Track' : 'Track (your pick goes in a hat with everyone\'s votes)') : 'Track (tap to vote; one pick is drawn from the hat)';
   const share = `${location.origin}${location.pathname}?room=${room.code}`;
   ui.innerHTML = `
     <div class="screen lobby">
@@ -220,8 +292,9 @@ function showLobby(): void {
           <button class="btn alt" id="copy">Copy invite link</button>`}
         </div>
         ${solo ? '' : `<ul class="players">${room.players.map((p) => playerRow(p)).join('')}</ul>`}
-        <p class="label">Track${host ? '' : ' (the host picks)'}</p>
-        <div class="tracks">${TRACKS.map((t) => `<button class="track${t.id === s.track ? ' on' : ''}" data-t="${t.id}" ${host ? '' : 'disabled'}><b>${esc(t.name)}</b><span>${esc(t.blurb)}</span></button>`).join('')}</div>
+        <p class="label">${trackLabel}</p>
+        <div class="tracks">${TRACKS.map((t) => `<button class="track${t.id === s.track ? ' on' : ''}${t.id === myVote ? ' voted' : ''}" data-t="${t.id}" ${host || canVote ? '' : 'disabled'}><b>${esc(t.name)}${votesFor(t.id) ? `<i class="votes">${'★'.repeat(votesFor(t.id))}</i>` : ''}</b><span>${esc(t.blurb)}</span></button>`).join('')}</div>
+        <div class="setting">Mode <button class="pill${cupOn ? '' : ' on'}" data-cup="0" ${host ? '' : 'disabled'}>Single race</button><button class="pill${cupOn ? ' on' : ''}" data-cup="1" ${host ? '' : 'disabled'}>Snack Cup</button></div>
         <div class="setting">Laps ${[1, 2, 3, 4, 5].map((n) => `<button class="pill${n === s.laps ? ' on' : ''}" data-l="${n}" ${host ? '' : 'disabled'}>${n}</button>`).join('')}
           ${solo ? '' : `<span style="margin-left:12px">CPU racers</span> <button class="pill${s.fill ? ' on' : ''}" id="fill" ${host ? '' : 'disabled'}>${s.fill ? 'On' : 'Off'}</button>`}
         </div>
@@ -230,12 +303,22 @@ function showLobby(): void {
           <button class="pill" id="prev">◀</button><button class="pill" id="next">▶</button></div>
         <div class="lobby-actions">
           <button class="btn alt" id="leave">${solo ? 'Back' : 'Leave room'}</button>
-          ${host ? `<button class="btn go" id="start" ${inRace ? 'disabled' : ''}>${inRace ? 'Race in progress…' : 'Start race'}</button>` : `<span style="font-weight:800;align-self:center">${inRace ? 'A race is on. You join the next one.' : 'Waiting for the host to start…'}</span>`}
+          ${host ? `<button class="btn go" id="start" ${inRace ? 'disabled' : ''}>${inRace ? 'Race in progress…' : midCup ? 'Next race' : cupOn ? 'Start cup' : 'Start race'}</button>` : `<span style="font-weight:800;align-self:center">${inRace ? 'A race is on. You join the next one.' : 'Waiting for the host to start…'}</span>`}
         </div>
       </div>
     </div>`;
   const send = (settings: Partial<RoomSettings>) => link?.send({ t: 'settings', settings: { ...s, ...settings } });
-  ui.querySelectorAll<HTMLButtonElement>('.track').forEach((b) => (b.onclick = () => send({ track: b.dataset.t! })));
+  ui.querySelectorAll<HTMLButtonElement>('.track').forEach(
+    (b) =>
+      (b.onclick = () => {
+        if (host) send({ track: b.dataset.t! });
+        else {
+          link?.send({ t: 'vote', track: b.dataset.t === myVote ? '' : b.dataset.t! });
+          sfx.play('vote');
+        }
+      }),
+  );
+  ui.querySelectorAll<HTMLButtonElement>('[data-cup]').forEach((b) => (b.onclick = () => send({ cup: b.dataset.cup === '1' })));
   ui.querySelectorAll<HTMLButtonElement>('[data-l]').forEach((b) => (b.onclick = () => send({ laps: Number(b.dataset.l) })));
   ui.querySelectorAll<HTMLButtonElement>('[data-c]').forEach((b) => (b.onclick = () => send({ cpu: b.dataset.c as CpuLevel })));
   const fill = ui.querySelector<HTMLButtonElement>('#fill');
@@ -267,7 +350,7 @@ function myChar(): string {
 
 function playerRow(p: PlayerInfo): string {
   const c = charById(p.char);
-  const tags = [p.id === room?.host ? 'host' : '', p.id === room?.you ? 'you' : '', p.racing ? 'racing' : ''].filter(Boolean).join(' · ');
+  const tags = [p.id === room?.host ? 'host' : '', p.id === room?.you ? 'you' : '', p.away ? 'reconnecting' : p.racing ? 'racing' : ''].filter(Boolean).join(' · ');
   return `<li><span class="dot" style="background:${hex(c.color)}"></span>${esc(p.name)}<small>${tags}</small></li>`;
 }
 
@@ -280,17 +363,20 @@ let hud: {
 let centerT = 0;
 let lastCount = 99;
 let finalLapShown = false;
+let lastPlace = -1;
 
-function startRace(track: string, laps: number, entrants: { id: string; name: string; char: string; bot: boolean }[]): void {
+function startRace(track: string, laps: number, entrants: { id: string; name: string; char: string; bot: boolean }[], resume?: Resume): void {
   if (!room || !link) return;
   screen = 'race';
   paused = false;
   results = null;
-  lastCount = 99;
-  finalLapShown = false;
+  endPodium();
+  lastCount = resume && resume.time >= 0 ? 0 : 99;
+  finalLapShown = !!resume && resume.kart.lap >= laps;
+  lastPlace = -1;
   document.body.classList.add('racing');
   document.body.classList.toggle('touchui', isTouch());
-  rc = new RaceClient(track, laps, entrants, room.you, (m) => link?.send(m), onRaceEvent);
+  rc = new RaceClient(track, laps, entrants, room.you, (m) => link?.send(m), onRaceEvent, resume);
   world.setupRace(rc);
   const ab = ABILITIES[charById(myChar()).ability];
   ui.innerHTML = `
@@ -313,7 +399,8 @@ function startRace(track: string, laps: number, entrants: { id: string; name: st
   };
   q('#pause').onclick = togglePause;
   drawMapBase();
-  sfx.music(true);
+  sfx.musicTempo(finalLapShown && laps > 1 ? 1.18 : 1);
+  sfx.music(true, TUNE[track] ?? 0);
 }
 
 function onRaceEvent(e: ClientEvent, mine: boolean): void {
@@ -341,6 +428,7 @@ function onRaceEvent(e: ClientEvent, mine: boolean): void {
       if (mine) center('SLIPSTREAM!', true);
       break;
     case 'wall':
+      buzz(15);
       play('wall', Math.min(1, e.power / 20));
       world.addShake(Math.min(0.4, e.power / 60));
       break;
@@ -351,6 +439,7 @@ function onRaceEvent(e: ClientEvent, mine: boolean): void {
         finalLapShown = true;
         center('FINAL LAP!', true);
         play('finallap');
+        sfx.musicTempo(1.18);
       } else if (e.lap > 1 && e.lap <= rc.laps) {
         center(`LAP ${e.lap}`, true);
         play('lap');
@@ -369,7 +458,14 @@ function onRaceEvent(e: ClientEvent, mine: boolean): void {
       if (mine) {
         play(e.kind === 'slow' ? 'slowed' : 'hit');
         world.addShake(0.5);
-      } else play('hit', near(e.x, e.z) * 0.6);
+        buzz(e.kind === 'spin' || e.kind === 'pop' ? 80 : 30);
+        const who = rc.entrant(e.by);
+        if (who && e.by !== rc.myId && (e.kind === 'spin' || e.kind === 'pop')) feed(`${esc(who.name)} got you!`);
+      } else {
+        play('hit', near(e.x, e.z) * 0.6);
+        const who = rc.entrant(e.id);
+        if (who && e.by === rc.myId && (e.kind === 'spin' || e.kind === 'pop')) feed(`You got ${esc(who.name)}!`);
+      }
       break;
     case 'blocked':
       world.burst(e.x, rc.me.y + 1, e.z, [0xff8fd0, 0xffffff], 16, 7, 0.5);
@@ -413,28 +509,92 @@ function onRaceEvent(e: ClientEvent, mine: boolean): void {
 
 const mineFinished = () => !!rc?.me.finished;
 
+function endPodium(): void {
+  podiumOn = false;
+  if (podiumTimer) clearTimeout(podiumTimer);
+  podiumTimer = null;
+}
+
+/** Leave the race screen for the lobby. */
+function toLobby(): void {
+  endPodium();
+  sfx.music(false);
+  sfx.stopEngine();
+  sfx.stopRivals();
+  world.clearRace();
+  rc = null;
+  results = null;
+  screen = 'lobby';
+  document.body.classList.remove('racing');
+  world.showPreview(myChar());
+  showLobby();
+}
+
+/** After a race: a podium for a single race or the end of a cup, then the results table. */
 function showResults(): void {
   if (!results || !room) return;
   sfx.stopEngine();
+  sfx.stopRivals();
+  sfx.musicTempo(1);
+  const cup = room.settings.cup ? room.cup : null;
+  const cupOver = !!cup && cup.round >= cup.tracks.length;
+  if (cup && !cupOver) {
+    showTable();
+    return;
+  }
+  // Podium: the race scene is swapped for the top three.
+  const top = (cupOver ? cup!.table : results).slice(0, 3);
+  podiumOn = true;
+  hud = null;
+  world.showPodium(top.map((r) => ({ char: r.char, name: r.name })));
+  sfx.music(true, 'podium');
+  sfx.play('podium');
+  const won = top[0]?.id === room.you;
+  ui.innerHTML = `<div class="podium-cap"><h2>${won ? 'You win' : esc(top[0]?.name ?? '') + ' wins'}${cupOver ? ' the Snack Cup' : ''}!</h2>
+    <button class="btn go" id="pnext">Results</button></div>`;
+  ui.querySelector<HTMLButtonElement>('#pnext')!.onclick = showTable;
+  podiumTimer = setTimeout(showTable, 6000);
+}
+
+function showTable(): void {
+  if (!results || !room || ui.querySelector('.overlay.res')) return;
+  if (podiumTimer) clearTimeout(podiumTimer);
+  podiumTimer = null;
+  ui.querySelector('.podium-cap')?.remove();
+  const you = room.you;
+  const host = room.host === you;
+  const cup = room.settings.cup ? room.cup : null;
+  const cupOver = !!cup && cup.round >= cup.tracks.length;
+  const dot = (char: string) => `<span class="dot" style="background:${hex(charById(char).color)}"></span>`;
+  const raceRows = results
+    .map((r) => {
+      const pts = cup?.table.find((x) => x.id === r.id)?.last;
+      return `<tr class="${r.id === you ? 'me' : ''}"><td>${ordinal(r.place)}</td><td>${dot(r.char)}${esc(r.name)}${r.bot ? ' <small>(CPU)</small>' : ''}</td><td class="t">${r.time !== null ? fmtTime(r.time) : '—'}</td>${cup ? `<td class="t">+${pts ?? 0}</td>` : ''}</tr>`;
+    })
+    .join('');
+  const cupRows = cup
+    ? cup.table.map((r, i) => `<tr class="${r.id === you ? 'me' : ''}"><td>${ordinal(i + 1)}</td><td>${dot(r.char)}${esc(r.name)}</td><td class="t">${r.pts} pts</td></tr>`).join('')
+    : '';
+  const next = cup && !cupOver ? trackById(cup.tracks[cup.round]).name : '';
+  const again = cup ? (cupOver ? 'New cup' : `Next: ${esc(next)}`) : 'Race again';
   const el = document.createElement('div');
-  el.className = 'overlay';
-  el.innerHTML = `<div class="panel"><h2>Results</h2>
-    <table class="results">${results
-      .map((r) => {
-        const c = charById(r.char);
-        return `<tr class="${r.id === room!.you ? 'me' : ''}"><td>${ordinal(r.place)}</td><td><span class="dot" style="background:${hex(c.color)}"></span>${esc(r.name)}${r.bot ? ' <small>(CPU)</small>' : ''}</td><td class="t">${r.time !== null ? fmtTime(r.time) : '—'}</td></tr>`;
-      })
-      .join('')}</table>
-    <div class="lobby-actions"><button class="btn go" id="cont">Continue</button></div></div>`;
+  el.className = 'overlay res';
+  el.innerHTML = `<div class="panel${cup ? ' wide' : ''}"><h2>${cup ? (cupOver ? 'Snack Cup: final standings' : `Snack Cup: race ${cup.round} of ${cup.tracks.length}`) : 'Results'}</h2>
+    <div class="res-wrap">
+      <table class="results">${raceRows}</table>
+      ${cup ? `<table class="results cup">${cupRows}</table>` : ''}
+    </div>
+    <div class="lobby-actions"><button class="btn alt" id="cont">Lobby</button>
+      ${host ? `<button class="btn go" id="again">${again}</button>` : '<span class="waiting">Waiting for the host…</span>'}</div></div>`;
   ui.appendChild(el);
-  el.querySelector<HTMLButtonElement>('#cont')!.onclick = () => {
-    sfx.music(false);
-    world.clearRace();
-    rc = null;
-    screen = 'lobby';
-    world.showPreview(myChar());
-    showLobby();
-  };
+  el.querySelector<HTMLButtonElement>('#cont')!.onclick = toLobby;
+  const go = el.querySelector<HTMLButtonElement>('#again');
+  if (go)
+    go.onclick = () => {
+      go.disabled = true;
+      link?.send({ t: 'start' });
+      if (link instanceof LocalLink) link.flush();
+    };
 }
 
 function togglePause(): void {
@@ -451,10 +611,11 @@ function togglePause(): void {
   el.innerHTML = `<div class="panel"><h2>${paused ? 'Paused' : 'Menu'}</h2>
     <p style="text-align:center;font-weight:700">${paused ? '' : 'The race keeps going while this is open.'}</p>
     ${link?.local ? '' : `<div class="row" style="flex-wrap:wrap;justify-content:center">${EMOTES.map((e, i) => `<button class="pill" data-e="${i}">${e}</button>`).join('')}</div>`}
-    <div class="setting" style="justify-content:center">Sound <button class="pill${sfx.muted ? '' : ' on'}" id="snd">${sfx.muted ? 'Off' : 'On'}</button></div>
+    <div class="setting" style="justify-content:center">Sound <button class="pill${sfx.muted ? '' : ' on'}" id="snd">${sfx.muted ? 'Off' : 'On'}</button><button class="pill" id="pset">Settings</button></div>
     <div class="lobby-actions"><button class="btn alt" id="quit">Leave race</button><button class="btn go" id="resume">Resume</button></div></div>`;
   ui.appendChild(el);
   el.querySelector<HTMLButtonElement>('#resume')!.onclick = togglePause;
+  el.querySelector<HTMLButtonElement>('#pset')!.onclick = openSettings;
   el.querySelector<HTMLButtonElement>('#quit')!.onclick = () => {
     sfx.music(false);
     leave();
@@ -550,7 +711,17 @@ function updateHud(dt: number): void {
   const n = rc.entrants.length;
   const place = k.finished && rc.finishPlace ? rc.finishPlace : rc.place + 1;
   const ord = ordinal(place);
-  hud.place.innerHTML = `${place}<sup>${ord.slice(-2)}</sup><span style="font-size:.35em">/${n}</span>`;
+  if (place !== lastPlace) {
+    // A blip and a bump of the number when I gain or lose a place.
+    if (lastPlace > 0 && rc.clock > 2 && !k.finished) {
+      sfx.play(place < lastPlace ? 'overtake' : 'losePlace', { vol: 0.7 });
+      hud.place.classList.remove('up', 'down');
+      void hud.place.offsetWidth;
+      hud.place.classList.add(place < lastPlace ? 'up' : 'down');
+    }
+    lastPlace = place;
+    hud.place.innerHTML = `${place}<sup>${ord.slice(-2)}</sup><span style="font-size:.35em">/${n}</span>`;
+  }
   hud.lap.textContent = `LAP ${Math.max(1, Math.min(rc.laps, k.lap))}/${rc.laps}`;
   hud.time.textContent = fmtTime(Math.max(0, k.finished && k.finishTime ? k.finishTime : rc.clock));
   // Item slot with a roulette while rolling.
@@ -564,6 +735,7 @@ function updateHud(dt: number): void {
     hud.slot.classList.remove('rolling');
     hud.slot.innerHTML = rc.item ? `${ITEM_ICON[rc.item]}${rc.count > 1 ? `<span class="count">×${rc.count}</span>` : ''}` : '';
   }
+  hud.slot.classList.toggle('held', rc.trailing);
   const full = rc.meter >= 1;
   if (full && !hud.meter.classList.contains('full')) sfx.play('abilityReady');
   hud.meter.classList.toggle('full', full);
@@ -598,22 +770,43 @@ function frame(now: number): void {
   const c = readControls();
   if (c.pause && screen === 'race') togglePause();
   if (!paused) link?.update(dt);
-  if (rc && screen === 'race' && !paused) {
+  if (rc && screen === 'race' && !paused && !podiumOn) {
     rc.update(dt, results ? { throttle: 0, steer: 0, drift: false } : c);
-    if (c.item) rc.useItem();
+    if (c.item && rc.item && rc.rollT <= 0) {
+      if (rc.item === 'taffy') sfx.play('throw');
+      rc.itemDown();
+    }
+    if (c.itemUp) {
+      if (rc.item && HOLDABLE.includes(rc.item)) sfx.play(rc.item === 'butter' ? 'drop' : 'throw');
+      rc.itemUp(c.throttle < 0);
+    }
     if (c.ability) rc.useAbility();
     if (c.emote >= 0 && !link?.local) link?.send({ t: 'emote', e: c.emote });
     updateHud(dt);
     const k = rc.me;
     const loc = Math.abs(k.lat) > rc.track.w[Math.max(0, k.si)] / 2 + 0.6;
-    if (!results) sfx.engine(Math.min(1, Math.abs(k.speed) / 34), rc.clock < 0 ? Math.max(0, c.throttle) : Math.abs(c.throttle), k.drift !== 0, k.boostT > 0, loc && !k.air);
+    if (!results) {
+      sfx.engine(Math.min(1, Math.abs(k.speed) / 34), rc.clock < 0 ? Math.max(0, c.throttle) : Math.abs(c.throttle), k.drift !== 0, k.boostT > 0, loc && !k.air);
+      // Nearby rivals' engines, panned to the side they're on.
+      const sinH = Math.sin(k.h), cosH = Math.cos(k.h);
+      const near: { dist: number; speed01: number; drifting: boolean; boosting: boolean; pan: number }[] = [];
+      for (const o of rc.others.values()) {
+        const dx = o.kart.x - k.x, dz = o.kart.z - k.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 45 || o.kart.fallT > 0) continue;
+        near.push({ dist, speed01: Math.min(1, Math.abs(o.kart.speed) / 34), drifting: o.kart.drift !== 0, boosting: o.kart.boostT > 0, pan: dist > 0.5 ? (dx * -sinH + dz * cosH) / dist : 0 });
+      }
+      sfx.rivals(near);
+    }
   }
-  world.render(dt, screen === 'race' ? rc : null);
+  world.render(dt, screen === 'race' && !podiumOn ? rc : null);
   requestAnimationFrame(frame);
 }
 
 // Expose for headless checks.
-(window as unknown as { cr: object }).cr = { get rc() { return rc; }, get room() { return room; }, world, get screen() { return screen; } };
+(window as unknown as { cr: object }).cr = { get rc() { return rc; }, get room() { return room; }, get link() { return link; }, world, get screen() { return screen; } };
 
 showTitle();
+const back = savedSession();
+if (back) connect(new WsLink(back));
 requestAnimationFrame(frame);

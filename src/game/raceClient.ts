@@ -6,7 +6,7 @@ import {
 } from '../sim/kart';
 import type { ItemId } from '../sim/items';
 import { lerp, wrapAngle } from '../sim/math';
-import { COUNTDOWN, DT, Flag, type Entrant, type RaceEvent, type Result, type Snapshot } from '../sim/race';
+import { COUNTDOWN, DT, Flag, HOLDABLE, type Entrant, type RaceEvent, type Result, type Resume, type Snapshot } from '../sim/race';
 import { getTrack, type Track } from '../sim/track';
 import { trackById } from '../sim/tracks';
 import type { ClientMsg } from '../net/protocol';
@@ -21,6 +21,7 @@ export interface ObjView {
   y: number;
   z: number;
   seen: number;
+  owner: string; // set while it trails behind that racer's kart
 }
 
 export interface Other {
@@ -57,6 +58,7 @@ export class RaceClient {
   private serverT = -COUNTDOWN; // best guess at the room's race clock
   private grapId = '';
   private lastWall = 0;
+  private holding = false; // the item button is down on an item that trails behind the kart
 
   constructor(
     trackId: string,
@@ -65,6 +67,7 @@ export class RaceClient {
     readonly myId: string,
     private send: (m: ClientMsg) => void,
     private onEvent: (e: ClientEvent, mine: boolean) => void,
+    resume?: Resume,
   ) {
     this.track = getTrack(trackById(trackId));
     this.pads = padsFor(this.track);
@@ -78,6 +81,20 @@ export class RaceClient {
     });
     this.me = mine ?? newKart(myId, 'hal');
     this.place = entrants.findIndex((e) => e.id === myId);
+    if (resume) {
+      // Picking the race back up after a dropped connection: the room says where my kart is now.
+      Object.assign(this.me, resume.kart);
+      this.clock = this.serverT = resume.time;
+      this.started = resume.time >= 0;
+      this.item = resume.item;
+      this.count = resume.count;
+    }
+  }
+
+  /** True while one of my items is trailing behind my kart. */
+  get trailing(): boolean {
+    for (const o of this.objs.values()) if (o.owner === this.myId) return true;
+    return false;
   }
 
   /** Everyone, me included, for drawing. */
@@ -152,8 +169,20 @@ export class RaceClient {
     }
   }
 
-  useItem(): void {
-    if (this.item && this.rollT <= 0 && this.started) this.send({ t: 'use' });
+  /** Item button pressed: items that can trail behind the kart are held until the button is let go. */
+  itemDown(): void {
+    if (!this.item || this.rollT > 0 || !this.started) return;
+    if (HOLDABLE.includes(this.item)) {
+      this.holding = true;
+      this.send({ t: 'hold' });
+    } else this.send({ t: 'use' });
+  }
+
+  /** Item button let go: drop or throw what was being held. `back` throws it behind. */
+  itemUp(back: boolean): void {
+    if (!this.holding) return;
+    this.holding = false;
+    this.send({ t: 'use', back });
   }
 
   useAbility(): void {
@@ -166,6 +195,8 @@ export class RaceClient {
     // Pull the clock estimate toward what the room says, gently.
     this.serverT = Math.abs(this.serverT - s.t) > 0.5 ? s.t : lerp(this.serverT, s.t, 0.1);
     this.boxes = s.b;
+    // Line the countdown up with the room's, so a slow connection doesn't start late.
+    if (this.clock < 0 && s.t > this.clock && s.t - this.clock < 1.5) this.clock = s.t;
     for (const row of s.k) {
       const id = row[0] as string;
       if (id === this.myId) {
@@ -232,7 +263,16 @@ export class RaceClient {
       const ra = objA.get(id) ?? rb;
       seen.add(id);
       let v = this.objs.get(id);
-      if (!v) this.objs.set(id, (v = { id, kind: rb[1] as string, x: 0, y: 0, z: 0, seen: 0 }));
+      if (!v) this.objs.set(id, (v = { id, kind: rb[1] as string, x: 0, y: 0, z: 0, seen: 0, owner: '' }));
+      v.owner = (rb[5] as string | undefined) ?? '';
+      const holder = v.owner ? (v.owner === this.myId ? this.me : this.others.get(v.owner)?.kart) : undefined;
+      if (holder) {
+        // Trailing behind a kart: follow the kart as drawn here, not the room's delayed position.
+        v.x = holder.x - Math.cos(holder.h) * 2.5;
+        v.z = holder.z - Math.sin(holder.h) * 2.5;
+        v.y = holder.y + (v.kind === 'jawbreaker' ? 0.6 : 0);
+        continue;
+      }
       v.x = lerp(ra[2] as number, rb[2] as number, f);
       v.y = lerp(ra[3] as number, rb[3] as number, f);
       v.z = lerp(ra[4] as number, rb[4] as number, f);

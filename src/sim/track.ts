@@ -2,7 +2,7 @@
 // Karts find themselves on it with `locate`, which gives distance along the lap and the
 // sideways offset from the middle. Everything here is plain data so the server can use it.
 
-import type { TrackDef, EdgeKind } from './tracks';
+import type { TrackDef, EdgeKind, SurfaceKind, ZoneDef } from './tracks';
 
 export const SAMPLE = 2; // meters between samples
 
@@ -13,6 +13,8 @@ export interface Locate {
   y: number; // road height here
   half: number; // half road width here
   edge: EdgeKind;
+  surface: SurfaceKind; // what the road is made of here ('road' unless a zone says otherwise)
+  zone: ZoneDef | null; // the zone that set it, for kinds that carry their own numbers
 }
 
 export class Track {
@@ -29,6 +31,8 @@ export class Track {
   readonly s: Float64Array; // distance along at this sample
   readonly edge: EdgeKind[];
   readonly bridge: boolean[];
+  readonly surface: SurfaceKind[]; // per sample, from def.zones
+  readonly zone: (ZoneDef | null)[];
 
   constructor(def: TrackDef) {
     this.def = def;
@@ -69,6 +73,17 @@ export class Track {
     this.s = new Float64Array(n);
     this.edge = [];
     this.bridge = [];
+    this.surface = [];
+    this.zone = [];
+    for (let i = 0; i < n; i++) {
+      const f = i / n;
+      let z: ZoneDef | null = null;
+      for (const zd of def.zones ?? []) {
+        if (zd.from <= zd.to ? f >= zd.from && f < zd.to : f >= zd.from || f < zd.to) z = zd;
+      }
+      this.zone.push(z);
+      this.surface.push(z ? z.kind : 'road');
+    }
     let j = 0;
     for (let i = 0; i < n; i++) {
       const target = (i / n) * total;
@@ -158,7 +173,14 @@ export class Track {
       y: this.y[seg] + (this.y[k] - this.y[seg]) * t,
       half: this.w[seg] / 2,
       edge: this.edge[seg],
+      surface: this.surface[seg],
+      zone: this.zone[seg],
     };
+  }
+
+  /** Surface at distance s along the lap. */
+  surfaceAt(s: number): SurfaceKind {
+    return this.surface[this.indexAt(s)];
   }
 
   /** Signed curvature-ish turn over the next `ahead` meters from sample i (radians). */
