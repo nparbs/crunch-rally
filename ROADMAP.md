@@ -157,3 +157,11 @@ The roadmap used to call three different things "crumbs": battle lives, the unlo
 - **Server restarts** end races in progress. Reconnect only covers dropped connections and page refreshes.
 - **No ground collision:** there's no collision with a bridge from below. Nothing tall drives under one yet.
 - **CPUs never fall off:** they don't fall into salsa or meltwater, so drop-offs only threaten players.
+
+## Code review (2026-11-15)
+
+A short, partial read of the code (mostly server and network paths), not a full audit.
+Fixes are on the `v0.2` branch and were not yet committed or shipped when this was written, so v0.1.1 on the live site still has both.
+
+- [x] A request for a malformed path (`/%E0` or `//`) threw inside the request handler and stopped the server. It now answers 400.
+- [x] Player sockets had no `error` listener, so an oversized or malformed frame stopped the server. Listener added.
