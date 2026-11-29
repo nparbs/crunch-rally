@@ -1,13 +1,56 @@
 # Handoff
 
-This is the state as of **2026-11-09, end of the v0.2 work session**. It's written for whoever picks the project up next. README.md covers running it, ROADMAP.md the plan and decisions, and docs/hosting.md the server.
+This is the state as of **2026-11-29, end of the v0.3 work session**. It is written for whoever picks the project up next. README.md covers running it, ROADMAP.md the plan and decisions, and docs/hosting.md the server.
 
 ## Where it stands
 
-- **Live:** v0.1.1 at https://crunch.parbs.online. Nothing from this session is deployed.
-- **In the working tree, not committed:** all of v0.2 (below). `package.json` still says 0.1.1. `npm run typecheck`, `npm test` (31 tests) and `npm run build` pass.
-- **To release it:** commit, then `npm run ship -- minor` from the home network. `PROTOCOL_VERSION` is already 2, so open v0.1.1 pages are told to refresh.
+- **Live:** v0.1.1 at https://crunch.parbs.online. Nothing from v0.2 or v0.3 is deployed.
+- **main** has v0.2 (committed and pushed, unreleased). **Branch `v0.3-solo`** (cut from main, pushed) adds v0.3 on top. It is not merged. `package.json` still says 0.1.1.
+- `npm run typecheck`, `npm test` (50 tests) and `npm run build` pass on the branch.
+- **To release:** merge `v0.3-solo`, then `npm run ship -- minor` from the home network. `PROTOCOL_VERSION` is still 2 (v0.3 changed no messages), and v0.2 already bumped it, so open v0.1.1 pages are told to refresh.
 - **The big gap is unchanged: no human has played any of it.** Everything below was checked with tests, CPU sims and headless Chrome screenshots only.
+
+## What v0.3 added (branch v0.3-solo)
+
+| Area | What | Where |
+| --- | --- | --- |
+| Time trial | A third solo mode next to Single race and Snack Cup. It is the same local room with CPUs off (`fill: false`, 3 laps), so there is no new message. `main.ts` treats a local room with `fill === false` as a trial. The choice is remembered in `crunch.trial` | `showLobby()`, `TRIAL_SETTINGS`, `showTrialResults()` in `src/main.ts` |
+| Ghosts | `GhostRecorder` samples the kart each frame onto a 20 Hz grid (blending across slow frames) and `ghostAt()` interpolates it. The best run per track is saved as JSON (about 40 KB for 3 laps) under `crunch.ghost.<track>`, and only when the total is a new best. The ghost is a see-through copy of the saved racer. A lobby switch turns it off (`crunch.ghost`) | `src/game/ghost.ts`, `World.setGhost()`/`ghostAt()` |
+| Best times | Best 3-lap time and best single lap per track under `crunch.tt.<track>`. The lobby track list shows time and medal. The finish screen shows time, medal, NEW BEST, lap splits and medal targets | `src/game/records.ts` |
+| Medals | Bronze, silver, gold per track from CPU laps. See "Medal times" below | `src/game/medals.ts`, `scripts/medals.ts` |
+| Rear view | Hold B or R, a stick click on a gamepad, or the REAR button on touch (bottom corner on the steering side, so it sits under the steering thumb). The camera swings round to the front of the kart, eased | `World.lookBack`, `updateCamera()`; `touch.back` in `input.ts` |
+| Hints | Four, shown once each and stored in `crunch.hints`: rocket start (countdown), drift (after 0.6 s of hard steering at speed without drifting), let go to boost (first spark tier), use your item. Doing the thing silently marks its hint as seen. Top centre on landscape, bottom left on portrait phones | `src/game/hints.ts`, `updateHints()` in `main.ts` |
+| Link preview | Open Graph and Twitter tags in `index.html` plus `public/og.png` (1200x630, a screenshot of a Picnic Park race with the logo). Remake it with `node scripts/og-image.mjs` against a dev server. It is a static page, so every `?room=CODE` link shows the same preview | `index.html`, `scripts/og-image.mjs` |
+| Bug fix | Quitting a solo race from the pause menu left `paused` true, so the next solo lobby never updated (clicks did nothing). `leave()` now clears it. This bug is in v0.2 on main | `leave()` in `main.ts` |
+
+### Medal times (3 laps, seconds)
+
+| Track | Bronze | Silver | Gold |
+| --- | --- | --- | --- |
+| Picnic Park | 1:39 | 1:28 | 1:25 |
+| Nacho Volcano | 1:41 | 1:31 | 1:28 |
+| Freezer Aisle | 1:47 | 1:37 | 1:34 |
+
+How they were picked: `scripts/medals.ts` runs one CPU alone on the track (no rivals, so no hits or slipstream) for all 8 racers, 3 runs each, at Easy, Normal and Hard. Bronze is the slowest Easy run rounded up, silver the Normal median and gold the Hard median, rounded to whole seconds. Measured Easy max / Normal median / Hard median: Picnic 98.3 / 87.8 / 84.5, Nacho 100.5 / 90.6 / 87.5, Freezer 107.0 / 97.2 / 93.6. Silver to gold is only 3 s, because the CPUs are close to each other. **Untested against people**, so expect to move them after a real playtest. Re-run `npx esbuild scripts/medals.ts --bundle --platform=node --format=esm --outfile=$TEMP/medals.mjs && node $TEMP/medals.mjs` after any physics change, and update the table and the comment in `medals.ts`.
+
+### How v0.3 was checked
+
+| Check | Result |
+| --- | --- |
+| `npm test` (50 tests) | Passes. New in `tests/trial.test.ts` (19): ghost frame rate at several frame rates, playback and interpolation, a slow frame, heading wrap, JSON round trip and damaged data, ghost size; medal ordering, boundaries, next target, and a Normal CPU alone on each track earning a medal; best-time storage (first run, slower run, faster run, bad numbers, damaged storage, ghost of another track); hints shown once and persisted; a solo room with CPUs off starting a 1-entrant race and `PROTOCOL_VERSION` still 2 |
+| Screenshots (`scripts/trial-shots.mjs`, headless Chrome, files in `shots/v03/`) | At 1280x720, 640x360 and 360x640: the start hint, the drift hint (phone and portrait only), rear view, the empty and filled time trial lobby, the finish screen with a gold medal, and the ghost on the track. I read each one |
+| Layout fixes from the screenshots | Landscape phone hint moved down so it clears the place number; the time trial track list drops the blurbs on short screens so the Start button fits without scrolling |
+
+**Not checked:**
+
+- **Nobody has driven it.** Ghost feel, whether the medal times are fair, whether the REAR button is where a thumb wants it, and rear-view comfort are all unknown.
+- **A real full time trial.** The finish-screen shots came from a faked run: the lap splits were made by teleporting over the line locally and the room's race was finished by hand with a time of 1:24.30. Lap lines on those screens are nonsense. The real path (client finish time against the room's) was only run in tests. The server ignores teleports, so the headless check cannot do a full real lap in sensible time.
+- **The ghost was planted** along the centreline in the screenshots, not recorded from a drive. Recording and playback are covered by unit tests only. Ghost timing vs the room's clock may differ by about 0.1 s at the finish.
+- **The drift hint on desktop** was never captured (the headless clock is too slow); the same code showed on both phone sizes.
+- **Link preview in a real chat app.** Only the tags and the PNG exist. The `og:image` URL points at `https://crunch.parbs.online/og.png`, which works only after a deploy. Not tested in Discord, WhatsApp or similar, and some apps cache previews.
+- **Gamepad rear view** (stick click) and the REAR button with the left-handed steering layout were not tried.
+- **localStorage full or blocked:** covered by tests with a fake store, not in a real private window.
+- The old Freezer Aisle oddities and the other unchecked items below still stand.
 
 ## What v0.2 added
 
@@ -140,6 +183,6 @@ A healthy result is all 8 karts finishing, laps of about 29-36 s, 35-65 hits and
 
 1. **Play it** on desktop and on a phone before releasing. Ten minutes will say more than everything above. Look at: drift feel, ice, the new camera (turn "Speed effects" off to compare), holding items, the sound levels, and auto-drift on touch.
 2. **Tune from that** using the knobs above, then commit and `npm run ship -- minor`.
-3. **Time trials with ghosts** (ROADMAP v0.3). Record the kart's position 20 times a second and play it back; that needs no determinism. Local best times first, server leaderboards later.
+3. **Time trial follow-ups:** a live gap to the ghost, medals for other modes, and server-side best times with a leaderboard (ROADMAP v0.6). Playtest the medal times first.
 4. **Use the surface system:** Conveyor Sushi Bar needs a `belt` surface (the `power` field on a zone is reserved for belt speed), and Midnight Diner a `griddle`.
-5. **Small leftovers:** an ice skid sound and spray (`rc.me.surface === 'ice'`, `rc.me.slip`), a rear-view camera (`Controls.lookBack` already exists, the camera doesn't use it), and frozen-pea hazards on Freezer Aisle.
+5. **Small leftovers:** an ice skid sound and spray (`rc.me.surface === 'ice'`, `rc.me.slip`), and frozen-pea hazards on Freezer Aisle.
