@@ -228,3 +228,48 @@ body.touchui .hud .map { top: 70px; width: 100px; height: 100px; }
   position: fixed; left: 50%; top: 56px; transform: translateX(-50%); z-index: 20; background: var(--red); color: #fff; font-family: var(--font);
   font-size: 18px; padding: 6px 14px; border-radius: 12px; border: 3px solid var(--ink); box-shadow: 0 4px 0 var(--ink); white-space: nowrap;
 }
+
+/* ---------- v0.3: time trial, rear view, hints ---------- */
+.track .rec { display: block; margin-top: 2px; font-weight: 800; opacity: 1; font-size: 13px; }
+.hud .tbest { left: max(14px, env(safe-area-inset-left)); top: 62px; font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hud.trial .place { display: none; }
+.hud.trial .map { top: 90px; }
+body.touchui .hud.trial .map { top: 86px; }
+.hud .hint {
+  left: 50%; top: 58px; transform: translateX(-50%); max-width: min(360px, 44vw); text-align: center; font-size: 17px; line-height: 1.15;
+  padding: 6px 12px; border-radius: 12px; background: rgba(42, 26, 16, .62); -webkit-text-stroke: 0; paint-order: normal;
+  opacity: 0; transition: opacity .25s; pointer-events: none;
+}
+.hud .hint.on { opacity: 1; }
+.tb-back {
+  position: absolute; left: max(12px, env(safe-area-inset-left)); bottom: 12px; width: 54px; height: 54px; font-size: 11px; pointer-events: auto;
+  background: rgba(79, 216, 255, .85);
+}
+.touch.steer-right .tb-back { left: auto; right: max(12px, env(safe-area-inset-right)); }
+body:not(.touchui) .tb-back { display: none; }
+.medal-big { font-size: 64px; line-height: 1; width: 90px; text-align: center; flex: none; }
+.medal-big.none { opacity: .35; }
+.tr-top { display: flex; gap: 14px; align-items: center; justify-content: center; margin-bottom: 8px; }
+.tr-time { font-family: var(--font); font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums; }
+.tr-news { font-family: var(--font); font-size: 22px; color: var(--red); }
+.tr-news small, .tr-next { font-family: system-ui, sans-serif; font-size: 14px; font-weight: 800; color: var(--ink); }
+.results.medals tr.miss { opacity: .45; }
+.results.medals { background: #ffe7c2; border-radius: 10px; }
+.trialres .res-wrap .results { flex: 1 1 200px; }
+@media (max-height: 480px) {
+  .tracks.tt .track span:not(.rec) { display: none; }
+  .tracks.tt { grid-template-columns: repeat(3, 1fr); }
+  .hud .hint { top: 64px; font-size: 14px; max-width: 38vw; }
+  .medal-big { font-size: 44px; width: 60px; }
+  .tr-time { font-size: 32px; }
+  .overlay .panel.trialres h2 { font-size: 24px; margin-bottom: 4px; }
+  .hud .tbest { top: 56px; font-size: 12px; }
+  .hud.trial .map { top: 78px; }
+  .tb-back { width: 48px; height: 48px; }
+}
+@media (max-width: 720px) and (orientation: portrait) {
+  .hud .hint { top: auto; bottom: 16px; left: 14px; transform: none; max-width: 52vw; text-align: left; font-size: 15px; }
+  body.touchui .hud .hint { bottom: 82px; }
+  .hud.trial .map { top: 90px; }
+  .hud .tbest { top: 56px; font-size: 13px; }
+}

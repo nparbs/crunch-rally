@@ -87,16 +87,18 @@ Still open from the original v0.2 list:
 - **Playtest pass:** tune drift charge times, turn rates, wall bounce, ice grip, the camera, the item odds table and the sound levels. No human has played yet. This is the first thing to do.
 - **Server checks** on reported speed and laps moved to "Later", next to ranked play. They don't matter in friends' rooms.
 
-## v0.3: reasons to come back alone
+## v0.3: reasons to come back alone (built on branch v0.3-solo, not released)
 
-Most visitors will arrive alone, so solo play needs a goal before more multiplayer features do.
+Most visitors will arrive alone, so solo play needs a goal before more multiplayer features do. Built on 2026-11-29 on top of v0.2; docs/HANDOFF.md has what was checked.
 
-- **Time trial** with ghosts. Record the kart's position 20 times a second and replay it. This needs no deterministic replay, so it's much less work than recording inputs.
-- **Best times per track,** saved in the browser first.
-- **Medal times** per track (bronze, silver, gold) set from CPU laps, so there's a target on day one.
-- **Rear-view camera** on a held button (the input already exists).
-- **First-race hints:** three or four prompts the first time you play ("hold DRIFT in a bend", "let go to boost").
-- **Invite link preview:** a title, description and picture when a room link is pasted into a chat.
+- **Time trial with ghosts:** a third solo mode, "Time trial" (3 laps, alone on the track, no CPUs). Your kart's position is recorded 20 times a second and the best run per track is saved in the browser. It replays as a see-through kart next time, which can be switched off. No deterministic replay and no protocol change.
+- **Best times per track,** and best single lap, saved in the browser. The lobby's track list shows your best time and medal.
+- **Medal times** per track (bronze, silver, gold), from CPU laps measured with `scripts/medals.ts`. Bronze is the slowest Easy CPU, silver the median Normal CPU and gold the median Hard CPU, all driving alone. The table and the reasoning are at the top of `src/game/medals.ts`.
+- **Rear-view camera** on a held button: B or R on the keyboard, the stick clicks on a gamepad, and a REAR button at the steering thumb on phones.
+- **First-race hints:** four prompts, each shown once and stored (rocket start, drift in a bend, let go to boost, use the item).
+- **Invite link preview:** Open Graph and Twitter tags in `index.html` and a 1200x630 `public/og.png` made from the game by `scripts/og-image.mjs`.
+
+Not done yet from this idea: server-side best times and a leaderboard (v0.6), a live gap-to-ghost readout, and medals for Snack Cup or online races.
 
 ## v0.4: more to race
 

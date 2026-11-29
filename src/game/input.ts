@@ -36,7 +36,7 @@ if (typeof window !== 'undefined') {
   });
 }
 
-const touch = { steer: 0, steerActive: false, gas: false, drift: false, brake: false, item: false, itemHeld: false, itemUp: false, ability: false, used: false };
+const touch = { steer: 0, steerActive: false, gas: false, drift: false, brake: false, item: false, itemHeld: false, itemUp: false, ability: false, back: false, used: false };
 /** Which pedal button each finger is on, by pointer id. */
 const pedalFingers = new Map<number, Pedal>();
 type Pedal = 'gas' | 'drift' | 'brake';
@@ -231,6 +231,7 @@ export function readControls(): Controls {
     itemHeld = itemHeld || touch.itemHeld || touch.item;
     itemUp = itemUp || touch.itemUp;
     ability = ability || touch.ability;
+    lookBack = lookBack || touch.back;
     touch.item = touch.ability = touch.itemUp = false;
   }
   pressed.clear();
@@ -257,7 +258,8 @@ export function mountTouch(root: HTMLElement): void {
       <button class="tb tb-brake" data-p="brake">BRAKE</button>
       <button class="tb tb-drift" data-p="drift">DRIFT</button>
       <button class="tb tb-gas" data-p="gas">GAS</button>
-    </div>`;
+    </div>
+    <button class="tb tb-back">REAR</button>`;
   const zone = root.querySelector<HTMLElement>('.steer-zone')!;
   const base = root.querySelector<HTMLElement>('.steer-base')!;
   const knob = root.querySelector<HTMLElement>('.steer-knob')!;
@@ -314,6 +316,23 @@ export function mountTouch(root: HTMLElement): void {
     btn.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
+  // Rear view: held, on the steering side where the other thumb rests.
+  const rear = root.querySelector<HTMLButtonElement>('.tb-back')!;
+  rear.addEventListener('pointerdown', (e) => {
+    touch.used = true;
+    touch.back = true;
+    rear.setPointerCapture(e.pointerId);
+    rear.classList.add('down');
+    e.preventDefault();
+  });
+  const rearUp = () => {
+    touch.back = false;
+    rear.classList.remove('down');
+  };
+  rear.addEventListener('pointerup', rearUp);
+  rear.addEventListener('pointercancel', rearUp);
+  rear.addEventListener('contextmenu', (e) => e.preventDefault());
+
   // Pedals: a finger holds whichever pedal it's over, and can slide from one to another.
   const pedals = [...root.querySelectorAll<HTMLButtonElement>('.tb[data-p]')];
   const pedalAt = (x: number, y: number): Pedal | null => {
@@ -365,5 +384,6 @@ export function releaseTouch(): void {
   touch.steer = 0;
   touch.steerActive = false;
   touch.itemHeld = false;
+  touch.back = false;
   Object.assign(autoDrift, newAutoDrift());
 }

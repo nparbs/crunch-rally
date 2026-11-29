@@ -193,3 +193,21 @@ describe('first-race hints', () => {
     expect(h.text('drift', false)).toContain('SPACE');
   });
 });
+
+describe('time trial room', () => {
+  it('a solo room with CPUs off starts a race with just the player and no protocol change', async () => {
+    const { Room } = await import('../src/net/room');
+    const { PROTOCOL_VERSION } = await import('../src/net/protocol');
+    expect(PROTOCOL_VERSION).toBe(2);
+    const got: { t: string; entrants?: unknown[] }[] = [];
+    const room = new Room('SOLO');
+    room.add({ id: 'me', send: (m) => got.push(m as never) }, 'Me', 'hal');
+    room.handle('me', { t: 'settings', settings: { track: 'nacho', laps: 3, fill: false, cpu: 'normal', cup: false } });
+    room.handle('me', { t: 'start' });
+    const race = got.find((m) => m.t === 'race')!;
+    expect(race.entrants).toHaveLength(1);
+    expect(room.race!.racers).toHaveLength(1);
+    for (let i = 0; i < 300; i++) room.tick();
+    expect(room.race!.phase).toBe('racing');
+  });
+});

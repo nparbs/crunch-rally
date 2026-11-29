@@ -187,6 +187,11 @@ export class World {
   private pull = 0;
   private kick = 0;
   private roll = 0;
+  private lookT = 0; // 0 = looking ahead, 1 = looking back (eased)
+  private ghostModel: RacerModel | null = null;
+  private ghostRoll = 0;
+  /** Held rear-view button: the camera swings round to look behind the kart. */
+  lookBack = false;
   readonly lowPower: boolean;
   /** Multiplies camera shake (accessibility setting). 0 turns it off. */
   shakeScale = 1;
@@ -437,7 +442,46 @@ export class World {
     this.camPos.set(me.x - Math.cos(me.h) * 30, me.y + 12, me.z - Math.sin(me.h) * 30);
   }
 
+  /** Show a see-through kart for a time-trial ghost, or remove it with null. Call after setupRace(). */
+  setGhost(charId: string | null): void {
+    if (this.ghostModel) {
+      this.ghostModel.root.removeFromParent();
+      disposeObject(this.ghostModel.root);
+      this.ghostModel = null;
+    }
+    if (!charId) return;
+    const model = buildRacer(charById(charId));
+    model.root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.castShadow = false;
+      m.receiveShadow = false;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const x of mats) {
+        x.transparent = true;
+        x.opacity = 0.42;
+        x.depthWrite = false;
+      }
+    });
+    model.root.visible = false;
+    this.scene.add(model.root);
+    this.ghostModel = model;
+  }
+
+  /** Place the ghost for this frame; null hides it. */
+  ghostAt(p: { x: number; y: number; z: number; h: number } | null, speed = 0, dt = 0): void {
+    const g = this.ghostModel;
+    if (!g) return;
+    g.root.visible = !!p;
+    if (!p) return;
+    g.root.position.set(p.x, p.y, p.z);
+    g.root.rotation.y = Math.PI / 2 - p.h;
+    this.ghostRoll += (speed * dt) / 0.36;
+    for (const w of g.wheels) w.rotation.x = this.ghostRoll;
+  }
+
   clearRace(): void {
+    this.setGhost(null);
     for (const g of [this.trackGroup, this.scenery]) {
       if (g) {
         g.removeFromParent();
@@ -741,15 +785,21 @@ export class World {
     this.pull += (pullT - this.pull) * Math.min(1, dt * (pullT > this.pull ? 3 : 1.6));
     this.kick *= Math.exp(-dt * 4.5);
     this.camYaw += wrap(k.h - this.camYaw) * Math.min(1, dt * (k.drift ? 3.2 : 5));
+    // Rear view: swing the camera round to the front of the kart (eased, so it sweeps rather than jumps).
+    const lookGoal = this.lookBack && rc.clock >= 0 ? 1 : 0;
+    this.lookT += (lookGoal - this.lookT) * Math.min(1, dt * 10);
+    if (Math.abs(lookGoal - this.lookT) < 0.002) this.lookT = lookGoal;
+    const ease = this.lookT * this.lookT * (3 - 2 * this.lookT);
+    const yaw = this.camYaw + Math.PI * ease;
     const back = (narrow ? 12 : 7.6) + this.pull;
     const up = (narrow ? 5.6 : 3.3) + this.pull * 0.12;
-    const target = new THREE.Vector3(k.x - Math.cos(this.camYaw) * back, (fall ? k.y + 6 : k.y) + up, k.z - Math.sin(this.camYaw) * back);
+    const target = new THREE.Vector3(k.x - Math.cos(yaw) * back, (fall ? k.y + 6 : k.y) + up, k.z - Math.sin(yaw) * back);
     if (rc.clock < -1.2) {
       // Start: swing in from a wide view.
       const a = (rc.clock + 3.2) / 2;
       target.lerp(new THREE.Vector3(k.x + Math.cos(k.h) * 18 + 10, k.y + 9, k.z + Math.sin(k.h) * 18 - 6), Math.max(0, 1 - a));
     }
-    this.camPos.lerp(target, Math.min(1, dt * 8));
+    this.camPos.lerp(target, Math.min(1, dt * (this.lookT > 0 && this.lookT < 1 ? 14 : 8)));
     this.camera.position.copy(this.camPos);
     if (this.shake > 0) {
       const sh = this.shake * this.shakeScale;
@@ -757,7 +807,7 @@ export class World {
       this.camera.position.y += (Math.random() - 0.5) * sh;
       this.shake = Math.max(0, this.shake - dt * 2);
     }
-    this.camera.lookAt(k.x + Math.cos(k.h) * 4, k.y + 1.2, k.z + Math.sin(k.h) * 4);
+    this.camera.lookAt(k.x + Math.cos(k.h + Math.PI * ease) * 4, k.y + 1.2, k.z + Math.sin(k.h + Math.PI * ease) * 4);
     // A slight lean into drifts.
     const rollT = fx && !fall ? -k.drift * 0.035 * Math.min(1, Math.abs(k.speed) / 15) : 0;
     this.roll += (rollT - this.roll) * Math.min(1, dt * 5);
