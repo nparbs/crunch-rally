@@ -13,10 +13,11 @@ export type SfxName =
   | 'countdown' | 'go' | 'hop' | 'tier1' | 'tier2' | 'tier3' | 'miniturbo' | 'boostpad' | 'ramp' | 'trick' | 'land'
   | 'wall' | 'crate' | 'roulette' | 'itemget' | 'throw' | 'drop' | 'hit' | 'blocked' | 'pop' | 'fall' | 'respawn'
   | 'lap' | 'finallap' | 'finish' | 'ability' | 'abilityReady' | 'shield' | 'slowed' | 'click' | 'whoosh'
-  | 'overtake' | 'losePlace' | 'vote' | 'podium' | 'reconnect';
+  | 'overtake' | 'losePlace' | 'vote' | 'podium' | 'reconnect'
+  | 'sprinkle' | 'extraCrispy' | 'hyperFlame' | 'perfectBoost' | 'warning' | 'iceSkid' | 'sizzle' | 'ko' | 'rev' | 'stall';
 
 export type RivalInfo = { dist: number; speed01: number; drifting: boolean; boosting: boolean; pan: number };
-export type TuneId = number | 'podium';
+export type TuneId = number | 'podium' | 'title';
 
 type Opts = { vol?: number; pitch?: number };
 
@@ -251,6 +252,43 @@ function playNow(name: SfxName, o: Opts): void {
       tone('sine', hz(81), hz(81), t, 0.3, 0.14 * v, sfxBus, 0.01);
       tone('sine', hz(88), hz(88), t + 0.12, 0.45, 0.14 * v, sfxBus, 0.01);
       break;
+    case 'sprinkle':
+      ding(t, 1175 * p, 0.22 * v, 0.16);
+      ding(t + 0.05, 1760 * p, 0.18 * v, 0.22);
+      break;
+    case 'extraCrispy':
+      [0, 4, 7, 12, 16].forEach((n, i) => ding(t + i * 0.055, hz(76 + n), 0.22 * v, 0.35));
+      break;
+    case 'hyperFlame':
+      noise(t, 0.7, 0.4 * v, 900, 6000, 'bandpass', 1.4);
+      tone('sawtooth', 260, 1400, t, 0.55, 0.16 * v);
+      ding(t + 0.04, 2093, 0.2 * v, 0.45);
+      break;
+    case 'perfectBoost':
+      ding(t, 1480, 0.25 * v, 0.22);
+      ding(t + 0.05, 2217, 0.25 * v, 0.32);
+      break;
+    case 'warning':
+      tone('square', 1100, 1100, t, 0.07, 0.18 * v);
+      tone('square', 1480, 1480, t + 0.08, 0.07, 0.18 * v);
+      break;
+    case 'iceSkid':
+      noise(t, 0.14, 0.18 * v, 3200, 4800, 'bandpass', 3.5);
+      break;
+    case 'sizzle':
+      noise(t, 0.18, 0.2 * v, 4500, 2500, 'highpass', 1.2);
+      break;
+    case 'ko':
+      tone('sawtooth', 320, 80, t, 0.35, 0.3 * v);
+      noise(t, 0.25, 0.3 * v, 1500, 300, 'lowpass');
+      break;
+    case 'rev':
+      tone('sawtooth', 95, 210, t, 0.22, 0.18 * v);
+      break;
+    case 'stall':
+      tone('sawtooth', 160, 45, t, 0.5, 0.32 * v);
+      noise(t, 0.3, 0.25 * v, 500, 150, 'lowpass');
+      break;
   }
 }
 
@@ -407,9 +445,70 @@ const TUNES: Tune[] = [
     arpWave: 'triangle', arpVol: 0.06, arpOct: 24,
     drums: 'party', gain: 0.95,
   },
+  { // 4: sushi. D minor pentatonic / yo-scale plucky koto vibe + punchy drums
+    bpm: 136, bars: 16,
+    roots: [50, 48, 45, 48],
+    chords: [[0, 2, 7], [0, 4, 7], [0, 3, 7], [0, 5, 7]],
+    melody: [
+      [14, -1, 17, 19, 21, -1, 19, 17, 14, -1, 12, 9, 12, -1, 14, -1],
+      [21, -1, 19, 17, 14, 17, 19, -1, 17, 14, 12, 9, 7, -1, 9, -1],
+      [12, 14, 17, -1, 19, 17, 14, 12, 9, -1, 12, 14, 17, -1, -1, -1],
+      [24, -1, 21, 19, 17, 19, 21, -1, 19, 17, 14, 12, 14, -1, -1, -1],
+    ],
+    bass: [0, -1, 0, 7, 12, -1, 7, -1], bassWave: 'triangle', bassVol: 0.36,
+    lead: 'triangle', leadVol: 0.16, leadLen: 0.55, bell: 0.45,
+    arpWave: 'sine', arpVol: 0.06, arpOct: 24,
+    drums: 'rock', gain: 0.98,
+  },
+  { // 5: diner. Swinging 1950s rock-n-roll in A major (A D E A)
+    bpm: 142, bars: 16,
+    roots: [45, 45, 50, 52],
+    chords: [[0, 4, 7], [0, 4, 9], [0, 4, 7], [0, 4, 7]],
+    melody: [
+      [9, -1, 13, 16, 18, -1, 16, 13, 9, -1, 11, 12, 13, -1, 9, -1],
+      [14, -1, 18, 21, 19, -1, 18, 14, 16, -1, 13, 11, 9, -1, -1, -1],
+      [21, -1, 19, 18, 16, -1, 13, 11, 9, 11, 13, 16, 18, -1, 16, -1],
+      [16, 14, 13, 11, 9, -1, 13, 16, 21, -1, 18, 16, 13, -1, 9, -1],
+    ],
+    bass: [0, 4, 7, 9, 10, 9, 7, 4], bassWave: 'sawtooth', bassVol: 0.14,
+    lead: 'square', leadVol: 0.11, leadLen: 0.75, bell: 0.18,
+    arpWave: 'triangle', arpVol: 0.05, arpOct: 24,
+    drums: 'drive', gain: 0.92,
+  },
+  { // 6: battle. Fast arena funk in G minor
+    bpm: 144, bars: 8,
+    roots: [43, 43, 48, 46],
+    chords: [[0, 3, 7], [0, 3, 10], [0, 3, 7], [0, 4, 7]],
+    melody: [
+      [7, -1, 10, 7, 14, -1, 13, 12, 10, -1, 7, 5, 7, -1, -1, -1],
+      [19, -1, 17, 15, 14, -1, 10, 12, 14, 15, 17, 14, 19, -1, 15, -1],
+      [12, -1, 15, 19, 17, -1, 15, 12, 10, -1, 12, 15, 14, -1, 10, -1],
+      [17, 15, 14, 12, 10, -1, 12, 14, 19, -1, 17, 14, 15, -1, 19, -1],
+    ],
+    bass: [0, 0, -1, 12, 0, -1, 10, 7], bassWave: 'sawtooth', bassVol: 0.16,
+    lead: 'square', leadVol: 0.11, leadLen: 0.65, bell: 0,
+    arpWave: 'square', arpVol: 0.04, arpOct: 24,
+    drums: 'drive', gain: 0.92,
+  },
+  { // 7: title / showroom groove. Warm, breezy arcade chill
+    bpm: 116, bars: 8,
+    roots: [48, 45, 41, 43],
+    chords: [[0, 4, 7], [0, 3, 7], [0, 4, 7], [0, 5, 7]],
+    melody: [
+      [0, -1, 4, 7, 12, -1, 9, 7, 5, -1, 7, 9, 7, -1, 4, -1],
+      [9, -1, 12, 16, 14, -1, 12, 9, 7, -1, 11, 14, 12, -1, -1, -1],
+      [5, -1, 9, 12, 11, -1, 9, 7, 4, -1, 7, 9, 5, -1, -1, -1],
+      [7, -1, 11, 14, 16, -1, 14, 11, 12, -1, 7, 4, 0, -1, -1, -1],
+    ],
+    bass: [0, -1, -1, 7, 12, -1, 7, -1], bassWave: 'sine', bassVol: 0.34,
+    lead: 'triangle', leadVol: 0.12, leadLen: 1.1, bell: 0.25,
+    arpWave: 'sine', arpVol: 0.05, arpOct: 24,
+    drums: 'soft', gain: 0.78,
+  },
 ];
 
 const PODIUM_TUNE = 3;
+const TITLE_TUNE = 7;
 const STEPS_PER_BAR = 8;
 const MUSIC_TICK_MS = 80;
 
@@ -424,6 +523,7 @@ let stepIdx = 0;
 
 function resolveTune(t: TuneId | undefined): number {
   if (t === 'podium') return PODIUM_TUNE;
+  if (t === 'title') return TITLE_TUNE;
   if (typeof t === 'number' && Number.isFinite(t)) {
     const i = Math.floor(t);
     if (i >= 0 && i < TUNES.length) return i;

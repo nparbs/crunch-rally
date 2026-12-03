@@ -95,7 +95,7 @@ describe('a race of CPUs', () => {
       const { race, events, seconds } = botRace(def.id, 2);
       expect(race.phase).toBe('done');
       const finished = race.results.filter((r) => r.time !== null);
-      expect(finished.length).toBe(8);
+      expect(finished.length).toBe(CHARACTERS.length);
       const best = Math.min(...finished.map((r) => r.time!));
       // Two laps: roughly 25-45 seconds a lap.
       expect(best / 2).toBeGreaterThan(20);

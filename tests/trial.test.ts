@@ -141,11 +141,12 @@ describe('best times', () => {
 
   it('replaces the ghost on a faster run and reports the medal step up', () => {
     const r = new Records(memKV());
-    r.submit('picnic', 90, [30, 30, 30], ghost(90));
-    const s = r.submit('picnic', 86, [29, 28.5, 28.5], ghost(86));
+    const m = MEDAL_TIMES.picnic;
+    r.submit('picnic', m.bronze - 1, [30, 30, 30], ghost(m.bronze - 1));
+    const s = r.submit('picnic', m.silver - 1, [27, 26.5, 26.5], ghost(m.silver - 1));
     expect(s).toMatchObject({ newBest: true, medal: 'silver', medalUp: true });
-    expect(r.ghost('picnic')!.time).toBe(86);
-    expect(r.submit('picnic', 85.5, [28, 28, 29.5], ghost(85.5)).medalUp).toBe(false); // still silver
+    expect(r.ghost('picnic')!.time).toBe(m.silver - 1);
+    expect(r.submit('picnic', m.silver - 1.5, [26, 26, 27.5], ghost(m.silver - 1.5)).medalUp).toBe(false); // still silver
   });
 
   it('keeps tracks apart, ignores nonsense and survives damaged storage', () => {
@@ -198,7 +199,7 @@ describe('time trial room', () => {
   it('a solo room with CPUs off starts a race with just the player and no protocol change', async () => {
     const { Room } = await import('../src/net/room');
     const { PROTOCOL_VERSION } = await import('../src/net/protocol');
-    expect(PROTOCOL_VERSION).toBe(2);
+    expect(PROTOCOL_VERSION).toBe(3);
     const got: { t: string; entrants?: unknown[] }[] = [];
     const room = new Room('SOLO');
     room.add({ id: 'me', send: (m) => got.push(m as never) }, 'Me', 'hal');

@@ -7,8 +7,17 @@ export type ControlPoint = [number, number, number, number, EdgeKind?, boolean?]
 export interface PadDef {
   at: number; // fraction of the lap 0..1
   lat: number; // sideways offset in meters (+ = right)
-  kind: 'boost' | 'ramp';
+  kind: 'boost' | 'superboost' | 'ramp';
   w?: number; // width across the road (default 4)
+}
+
+export interface HazardDef {
+  kind: 'pea' | 'geyser' | 'barrel';
+  at: number; // fraction of the lap 0..1
+  lat: number; // center sideways offset in meters
+  span?: number; // lateral oscillation amplitude (m)
+  speed?: number; // oscillation speed (rad/s) or cycle rate
+  phase?: number;
 }
 
 /**
@@ -16,18 +25,20 @@ export interface PadDef {
  * To add a kind: add it here, give it a row in SURFACES (src/sim/kart.ts) and a look in
  * src/render/trackMesh.ts. Per-zone numbers (a conveyor's push, a griddle's heat) go on ZoneDef.
  */
-export type SurfaceKind = 'road' | 'ice';
+export type SurfaceKind = 'road' | 'ice' | 'belt' | 'griddle';
 
 /** A stretch of the lap with a special surface. `from > to` wraps over the start line. */
 export interface ZoneDef {
   from: number; // fraction of the lap 0..1
   to: number;
   kind: Exclude<SurfaceKind, 'road'>;
-  power?: number; // free for later kinds (belt speed in m/s, heat...). Ice ignores it.
+  power?: number; // belt speed in m/s, griddle heat, etc. Ice ignores it.
 }
 
 export interface TrackTheme {
   sky: number;
+  skyTop?: number;
+  skyHorizon?: number;
   fog: number;
   ground: number;
   ground2: number; // patches
@@ -37,8 +48,11 @@ export interface TrackTheme {
   curbB: number;
   wall: number;
   kill: number; // what you fall into
-  props: 'picnic' | 'nacho' | 'freezer';
+  props: 'picnic' | 'nacho' | 'freezer' | 'sushi' | 'diner';
   ice?: number; // ice zones (default pale blue)
+  belt?: number;
+  griddle?: number;
+  night?: boolean;
   deck?: number; // road color on bridges (default: same as road)
   deck2?: number;
 }
@@ -52,7 +66,44 @@ export interface TrackDef {
   itemRows: number[]; // fractions of the lap with a row of snack crates
   pads: PadDef[];
   zones?: ZoneDef[]; // special surfaces; later zones win where they overlap
+  hazards?: HazardDef[];
   theme: TrackTheme;
+}
+
+export interface ArenaPillar {
+  x: number;
+  z: number;
+  r: number;
+  kind: 'milk' | 'juice' | 'thermos' | 'sandwich';
+}
+
+export interface ArenaPad {
+  x: number;
+  z: number;
+  h: number;
+  w: number;
+  kind: 'boost' | 'superboost' | 'ramp';
+}
+
+export interface ArenaDef {
+  id: string;
+  name: string;
+  blurb: string;
+  radius: number;
+  pillars: ArenaPillar[];
+  pads: ArenaPad[];
+  crates: [number, number][];
+  spawns: [number, number, number][]; // [x, z, heading]
+  theme: {
+    sky: number;
+    skyTop: number;
+    skyHorizon: number;
+    fog: number;
+    floorA: number;
+    floorB: number;
+    wall: number;
+    rim: number;
+  };
 }
 
 export const TRACKS: TrackDef[] = [
@@ -85,10 +136,13 @@ export const TRACKS: TrackDef[] = [
     pads: [
       { at: 0.3, lat: 3, kind: 'boost' },
       { at: 0.555, lat: 0, kind: 'ramp', w: 8 },
+      { at: 0.64, lat: -3, kind: 'superboost', w: 5 },
       { at: 0.87, lat: -4, kind: 'boost' },
     ],
     theme: {
       sky: 0x9fd8ff,
+      skyTop: 0x4ca6ff,
+      skyHorizon: 0xdff4ff,
       fog: 0xcdeeff,
       ground: 0x6cc24a,
       ground2: 0x5aae3c,
@@ -129,11 +183,17 @@ export const TRACKS: TrackDef[] = [
     itemRows: [0.06, 0.42, 0.7],
     pads: [
       { at: 0.24, lat: 3, kind: 'boost' },
-      { at: 0.5, lat: 0, kind: 'boost', w: 6 },
+      { at: 0.5, lat: 0, kind: 'superboost', w: 6 },
       { at: 0.9, lat: -3, kind: 'boost' },
+    ],
+    hazards: [
+      { kind: 'geyser', at: 0.34, lat: -3.2, speed: 1.4, phase: 0 },
+      { kind: 'geyser', at: 0.78, lat: 3.2, speed: 1.4, phase: 2.1 },
     ],
     theme: {
       sky: 0xffb070,
+      skyTop: 0xe66a3c,
+      skyHorizon: 0xffd194,
       fog: 0xffc890,
       ground: 0xd9a441,
       ground2: 0xc48d2e,
@@ -179,12 +239,18 @@ export const TRACKS: TrackDef[] = [
     pads: [
       { at: 0.04, lat: -3, kind: 'boost' },
       { at: 0.41, lat: 0, kind: 'boost', w: 6 },
-      { at: 0.76, lat: 0, kind: 'boost' },
+      { at: 0.76, lat: 0, kind: 'superboost', w: 5 },
       { at: 0.93, lat: 0, kind: 'ramp', w: 8 },
     ],
     zones: [{ from: 0.1, to: 0.4, kind: 'ice' }],
+    hazards: [
+      { kind: 'pea', at: 0.22, lat: 0, span: 5.5, speed: 1.9, phase: 0 },
+      { kind: 'pea', at: 0.33, lat: 0, span: 5.5, speed: 2.1, phase: 3.1 },
+    ],
     theme: {
       sky: 0xbfe6ff,
+      skyTop: 0x67b6f7,
+      skyHorizon: 0xedf9ff,
       fog: 0xe2f4ff,
       ground: 0xc3deee,
       ground2: 0xb5ead8,
@@ -200,6 +266,160 @@ export const TRACKS: TrackDef[] = [
       deck2: 0xcfa25e,
     },
   },
+  {
+    id: 'sushi',
+    name: 'Conveyor Sushi Bar',
+    blurb: 'Speedy conveyor belts, rolling soy barrels, and an elevated bridge over the counter.',
+    edge: 'wall',
+    points: [
+      [0, 0, 0.5, 17],
+      [75, 0, 0.5, 17],
+      [130, 14, 1.0, 16],
+      [165, 58, 2.2, 16],
+      [148, 108, 4.2, 15],
+      [98, 128, 6.8, 15],
+      [48, 102, 8.8, 14],
+      [34, 52, 9.8, 14, 'wall', true],
+      [24, -6, 9.8, 14, 'wall', true],
+      [-26, -46, 7.2, 14],
+      [-76, -56, 4.2, 15],
+      [-112, -26, 1.6, 16],
+      [-102, 22, 0.6, 16],
+      [-64, 32, 0.5, 16],
+      [-32, 10, 0.5, 17],
+    ],
+    itemRows: [0.1, 0.45, 0.77],
+    pads: [
+      { at: 0.18, lat: 3, kind: 'boost' },
+      { at: 0.52, lat: 0, kind: 'superboost', w: 6 },
+      { at: 0.85, lat: 0, kind: 'ramp', w: 8 },
+    ],
+    zones: [
+      { from: 0.08, to: 0.25, kind: 'belt', power: 11 },
+      { from: 0.65, to: 0.79, kind: 'belt', power: 9 },
+    ],
+    hazards: [
+      { kind: 'barrel', at: 0.34, lat: 0, span: 5, speed: 1.8, phase: 0 },
+      { kind: 'barrel', at: 0.91, lat: 0, span: 5, speed: 2.0, phase: 2.3 },
+    ],
+    theme: {
+      sky: 0x3b2a52,
+      skyTop: 0x1b1332,
+      skyHorizon: 0xff8a65,
+      fog: 0x4c3456,
+      ground: 0x4a3123,
+      ground2: 0x3b261b,
+      road: 0x7a553a,
+      road2: 0x946a4a,
+      curbA: 0xe8443a,
+      curbB: 0xfff5e4,
+      wall: 0x264b3b,
+      kill: 0x2d1d15,
+      props: 'sushi',
+      belt: 0x374151,
+      deck: 0x9a6b42,
+      deck2: 0x825734,
+    },
+  },
+  {
+    id: 'diner',
+    name: 'Midnight Diner',
+    blurb: 'Neon-lit night cruising, sweeping S-bends, and a sizzling hot steel griddle straightaway.',
+    edge: 'wall',
+    points: [
+      [0, 0, 0.4, 17],
+      [75, 0, 0.4, 17],
+      [135, -18, 0.6, 16],
+      [168, -68, 1.2, 16],
+      [145, -120, 2.0, 16],
+      [90, -145, 2.5, 16],
+      [40, -120, 2.0, 15],
+      [0, -155, 2.8, 15],
+      [-58, -172, 3.8, 15],
+      [-112, -145, 4.2, 15],
+      [-126, -92, 3.5, 16],
+      [-92, -52, 2.2, 16],
+      [-96, -12, 1.0, 16],
+      [-62, 12, 0.5, 17],
+      [-28, 3, 0.4, 17],
+    ],
+    itemRows: [0.09, 0.44, 0.76],
+    pads: [
+      { at: 0.23, lat: -3, kind: 'boost' },
+      { at: 0.56, lat: 0, kind: 'superboost', w: 6 },
+      { at: 0.68, lat: 0, kind: 'ramp', w: 8 },
+      { at: 0.9, lat: 3, kind: 'boost' },
+    ],
+    zones: [{ from: 0.34, to: 0.55, kind: 'griddle', power: 1 }],
+    hazards: [
+      { kind: 'geyser', at: 0.43, lat: -3.5, speed: 1.5, phase: 0.5 },
+      { kind: 'geyser', at: 0.49, lat: 3.5, speed: 1.5, phase: 2.8 },
+    ],
+    theme: {
+      sky: 0x0e132b,
+      skyTop: 0x060814,
+      skyHorizon: 0x3b1f5e,
+      fog: 0x171836,
+      ground: 0x1d2033,
+      ground2: 0x292d47,
+      road: 0x2c3042,
+      road2: 0xff4fd8,
+      curbA: 0x3bf0ff,
+      curbB: 0xff3fd2,
+      wall: 0x454a66,
+      kill: 0x12131f,
+      props: 'diner',
+      griddle: 0x8f9aa8,
+      night: true,
+    },
+  },
+];
+
+export const ARENAS: ArenaDef[] = [
+  {
+    id: 'lunchbox',
+    name: 'Lunchbox Arena',
+    blurb: 'Checkered picnic cloth inside a giant tin lunchbox. Knock rivals down to 0 toppings!',
+    radius: 56,
+    pillars: [
+      { x: -20, z: -20, r: 5.2, kind: 'milk' },
+      { x: 20, z: -20, r: 5.2, kind: 'juice' },
+      { x: -20, z: 20, r: 5.2, kind: 'thermos' },
+      { x: 20, z: 20, r: 5.2, kind: 'sandwich' },
+    ],
+    pads: [
+      { x: 0, z: 0, h: 0, w: 6, kind: 'superboost' },
+      { x: -34, z: 0, h: 0, w: 5, kind: 'ramp' },
+      { x: 34, z: 0, h: Math.PI, w: 5, kind: 'ramp' },
+      { x: 0, z: -34, h: Math.PI / 2, w: 5, kind: 'boost' },
+      { x: 0, z: 34, h: -Math.PI / 2, w: 5, kind: 'boost' },
+    ],
+    crates: [
+      [0, -12], [0, 12], [-12, 0], [12, 0],
+      [-35, -35], [35, -35], [-35, 35], [35, 35],
+    ],
+    spawns: [
+      [0, -45, Math.PI / 2],
+      [32, -32, (3 * Math.PI) / 4],
+      [45, 0, Math.PI],
+      [32, 32, (-3 * Math.PI) / 4],
+      [0, 45, -Math.PI / 2],
+      [-32, 32, -Math.PI / 4],
+      [-45, 0, 0],
+      [-32, -32, Math.PI / 4],
+    ],
+    theme: {
+      sky: 0x9fd8ff,
+      skyTop: 0x45a3ff,
+      skyHorizon: 0xfff0d4,
+      fog: 0xdff2ff,
+      floorA: 0xfff6e3,
+      floorB: 0xf46055,
+      wall: 0x3b82f6,
+      rim: 0xffd23f,
+    },
+  },
 ];
 
 export const trackById = (id: string) => TRACKS.find((t) => t.id === id) ?? TRACKS[0];
+export const arenaById = (id: string) => ARENAS.find((a) => a.id === id) ?? ARENAS[0];

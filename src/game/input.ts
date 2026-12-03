@@ -12,6 +12,7 @@ export interface Controls extends Input {
   itemUp: boolean; // item key/button was released this frame
   lookBack: boolean; // held
   ability: boolean;
+  boostTap: boolean; // CTR chain boost tap while drifting
   emote: number; // -1 or an emote index pressed this frame
   pause: boolean;
 }
@@ -36,7 +37,7 @@ if (typeof window !== 'undefined') {
   });
 }
 
-const touch = { steer: 0, steerActive: false, gas: false, drift: false, brake: false, item: false, itemHeld: false, itemUp: false, ability: false, back: false, used: false };
+const touch = { steer: 0, steerActive: false, gas: false, drift: false, brake: false, item: false, itemHeld: false, itemUp: false, ability: false, back: false, chain: false, used: false };
 /** Which pedal button each finger is on, by pointer id. */
 const pedalFingers = new Map<number, Pedal>();
 type Pedal = 'gas' | 'drift' | 'brake';
@@ -184,6 +185,7 @@ export function readControls(): Controls {
   let throttle = (k('ArrowUp', 'KeyW') ? 1 : 0) - (k('ArrowDown', 'KeyS') ? 1 : 0);
   let steer = (k('ArrowRight', 'KeyD') ? 1 : 0) - (k('ArrowLeft', 'KeyA') ? 1 : 0);
   let drift = k('Space', 'ShiftLeft', 'ShiftRight', 'KeyK');
+  let boostTap = p('KeyF') || (k('Space', 'KeyK') && p('ShiftLeft', 'ShiftRight')) || (k('ShiftLeft', 'ShiftRight') && p('Space', 'KeyK'));
   let item = p(...ITEM_KEYS);
   let itemHeld = k(...ITEM_KEYS);
   let itemUp = ITEM_KEYS.some((c) => released.has(c));
@@ -209,6 +211,7 @@ export function readControls(): Controls {
     const brake = Math.max(b(1) ? 1 : 0, gp.buttons[6]?.value ?? 0);
     if (gas || brake) throttle = gas - brake;
     drift = drift || b(5) || b(4);
+    if (b(4) && !was(4) && b(5)) boostTap = true;
     if (b(2) && !was(2)) item = true;
     itemHeld = itemHeld || b(2);
     if (!b(2) && was(2)) itemUp = true;
@@ -231,12 +234,13 @@ export function readControls(): Controls {
     itemHeld = itemHeld || touch.itemHeld || touch.item;
     itemUp = itemUp || touch.itemUp;
     ability = ability || touch.ability;
+    boostTap = boostTap || touch.chain;
     lookBack = lookBack || touch.back;
-    touch.item = touch.ability = touch.itemUp = false;
+    touch.item = touch.ability = touch.itemUp = touch.chain = false;
   }
   pressed.clear();
   released.clear();
-  return { throttle, steer: Math.max(-1, Math.min(1, steer)), drift, item, itemHeld, itemUp, lookBack, ability, emote, pause };
+  return { throttle, steer: Math.max(-1, Math.min(1, steer)), drift, boostTap, item, itemHeld, itemUp, lookBack, ability, emote, pause };
 }
 
 /** Build the on-screen controls inside `root`. */
@@ -259,6 +263,7 @@ export function mountTouch(root: HTMLElement): void {
       <button class="tb tb-drift" data-p="drift">DRIFT</button>
       <button class="tb tb-gas" data-p="gas">GAS</button>
     </div>
+    <button class="tb tb-chain" data-b="chain">TURBO!</button>
     <button class="tb tb-back">REAR</button>`;
   const zone = root.querySelector<HTMLElement>('.steer-zone')!;
   const base = root.querySelector<HTMLElement>('.steer-base')!;
@@ -293,9 +298,9 @@ export function mountTouch(root: HTMLElement): void {
   zone.addEventListener('pointerup', end);
   zone.addEventListener('pointercancel', end);
 
-  // Item and ability: one press each.
+  // Item, ability, and drift chain: one press each.
   for (const btn of root.querySelectorAll<HTMLButtonElement>('.tb[data-b]')) {
-    const which = btn.dataset.b as 'item' | 'ability';
+    const which = btn.dataset.b as 'item' | 'ability' | 'chain';
     btn.addEventListener('pointerdown', (e) => {
       touch.used = true;
       touch[which] = true;

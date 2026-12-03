@@ -1,11 +1,12 @@
 // Messages between a page and a room. The same messages are used for online rooms (over a
 // WebSocket) and solo races (a room running inside the page).
 
-import type { KartReport, RaceEvent, Resume, Snapshot, Entrant } from '../sim/race';
+import type { KartReport, RaceEvent, RaceMode, Resume, Snapshot, Entrant } from '../sim/race';
 import type { CpuLevel } from '../sim/bot';
+import type { SpeedClass } from '../sim/kart';
 
 /** Bump when old pages can no longer talk to the server; open pages are told to refresh. */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 export const MAX_RACERS = 8;
 
 export interface RoomSettings {
@@ -14,6 +15,9 @@ export interface RoomSettings {
   fill: boolean; // fill empty seats with CPU racers
   cpu: CpuLevel; // CPU difficulty
   cup?: boolean; // Snack Cup: one race on every track, with points
+  speed?: SpeedClass; // mild | crispy | extra
+  mirror?: boolean; // mirror tracks left-right
+  mode?: RaceMode; // race | cup | trial | battle
 }
 
 /** Points for 1st..8th in a cup race. */
@@ -53,7 +57,7 @@ export type ClientMsg =
   | { t: 'settings'; settings: RoomSettings }
   | { t: 'start' }
   | { t: 'st'; s: KartReport }
-  | { t: 'mt'; tier: number }
+  | { t: 'mt'; tier: number; chain?: boolean }
   | { t: 'use'; back?: boolean }
   | { t: 'ab' }
   | { t: 'emote'; e: number }
@@ -61,7 +65,7 @@ export type ClientMsg =
 
 export type ServerMsg =
   | { t: 'room'; code: string; you: string; host: string; phase: 'lobby' | 'race'; settings: RoomSettings; players: PlayerInfo[]; key?: string; cup?: CupInfo | null }
-  | { t: 'race'; track: string; laps: number; entrants: Entrant[]; resume?: Resume }
+  | { t: 'race'; track: string; laps: number; entrants: Entrant[]; resume?: Resume; speed?: SpeedClass; mirror?: boolean; mode?: RaceMode }
   | { t: 'snap'; s: Snapshot }
   | { t: 'ev'; e: RaceEvent }
   | { t: 'emote'; id: string; e: number }

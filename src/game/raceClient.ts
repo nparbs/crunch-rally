@@ -2,13 +2,16 @@
 // reported to the room; everyone else is drawn about 100 ms in the past, smoothly interpolated.
 
 import {
-  applyBuff, applyHit, bump, newKart, padsFor, placeOnGrid, slipstream, stepKart, type Input, type Kart, type KartEvent, type PadRuntime,
+  SPEED_CLASS_MUL, applyBuff, applyHit, bump, newKart, padsFor, placeInArena, placeOnGrid, slipstream, stepArenaKart, stepKart,
+  type Input, type Kart, type KartEvent, type PadRuntime, type SpeedClass,
 } from '../sim/kart';
 import type { ItemId } from '../sim/items';
 import { lerp, wrapAngle } from '../sim/math';
-import { COUNTDOWN, DT, Flag, HOLDABLE, type Entrant, type RaceEvent, type Result, type Resume, type Snapshot } from '../sim/race';
+import {
+  COUNTDOWN, DT, Flag, HOLDABLE, type Entrant, type RaceEvent, type RaceMode, type Result, type Resume, type Snapshot,
+} from '../sim/race';
 import { getTrack, type Track } from '../sim/track';
-import { trackById } from '../sim/tracks';
+import { arenaById, trackById, type ArenaDef } from '../sim/tracks';
 import type { ClientMsg } from '../net/protocol';
 
 const INTERP_DELAY = 0.1;
@@ -22,6 +25,7 @@ export interface ObjView {
   z: number;
   seen: number;
   owner: string; // set while it trails behind that racer's kart
+  target: string; // set when a seeker is locked onto a racer
 }
 
 export interface Other {
@@ -36,13 +40,18 @@ export type ClientEvent = KartEvent | RaceEvent;
 
 export class RaceClient {
   readonly track: Track;
+  readonly arena: ArenaDef | null;
+  readonly mode: RaceMode;
+  readonly speedClass: SpeedClass;
   readonly pads: PadRuntime[];
   readonly me: Kart;
   readonly others = new Map<string, Other>();
   readonly objs = new Map<number, ObjView>();
   readonly entrants: Entrant[];
   boxes = '';
+  sprinkles = '';
   clock = -COUNTDOWN; // local race clock
+  rev = 0; // countdown rev needle 0..1
   item: ItemId | null = null;
   count = 0;
   rollT = 0; // roulette time left
@@ -51,6 +60,7 @@ export class RaceClient {
   finishPlace = 0;
   results: Result[] | null = null;
   started = false;
+  incoming: { kind: string; dist: number } | null = null;
   private holdT = 0;
   private acc = 0;
   private reportT = 0;
@@ -68,22 +78,31 @@ export class RaceClient {
     private send: (m: ClientMsg) => void,
     private onEvent: (e: ClientEvent, mine: boolean) => void,
     resume?: Resume,
+    opts: { speed?: SpeedClass; mirror?: boolean; mode?: RaceMode } = {},
   ) {
-    this.track = getTrack(trackById(trackId));
-    this.pads = padsFor(this.track);
+    this.mode = opts.mode ?? 'race';
+    this.speedClass = opts.speed ?? 'crispy';
+    this.arena = this.mode === 'battle' ? arenaById(trackId) : null;
+    this.track = getTrack(trackById(this.arena ? 'picnic' : trackId), !!opts.mirror);
+    this.pads = this.arena ? [] : padsFor(this.track);
     this.entrants = entrants;
+    const speedMul = SPEED_CLASS_MUL[this.speedClass] ?? 1;
     let mine: Kart | null = null;
     entrants.forEach((e, slot) => {
       const k = newKart(e.id, e.char);
-      placeOnGrid(k, this.track, slot);
+      k.speedMul = speedMul;
+      if (this.arena) placeInArena(k, this.arena, slot);
+      else placeOnGrid(k, this.track, slot);
       if (e.id === myId) mine = k;
       else this.others.set(e.id, { id: e.id, kart: k, place: slot, meter: 0, flags: 0 });
     });
     this.me = mine ?? newKart(myId, 'hal');
+    this.me.speedMul = speedMul;
     this.place = entrants.findIndex((e) => e.id === myId);
     if (resume) {
       // Picking the race back up after a dropped connection: the room says where my kart is now.
       Object.assign(this.me, resume.kart);
+      this.me.speedMul = speedMul;
       this.clock = this.serverT = resume.time;
       this.started = resume.time >= 0;
       this.item = resume.item;
@@ -106,15 +125,18 @@ export class RaceClient {
     return this.entrants.find((e) => e.id === id);
   }
 
+  private boostTapQueued = false;
   update(dt: number, inp: Input): void {
     this.clock += dt;
     this.serverT += dt;
     if (this.rollT > 0) this.rollT = Math.max(0, this.rollT - dt);
+    if (inp.boostTap) this.boostTapQueued = true;
 
     this.acc = Math.min(this.acc + dt, 0.2);
     while (this.acc >= DT) {
       this.acc -= DT;
-      this.step(inp);
+      this.step({ ...inp, boostTap: this.boostTapQueued });
+      this.boostTapQueued = false;
     }
 
     this.reportT -= dt;
@@ -124,7 +146,7 @@ export class RaceClient {
       const r2 = (v: number) => Math.round(v * 100) / 100;
       this.send({
         t: 'st',
-        s: { x: r2(k.x), y: r2(k.y), z: r2(k.z), h: r2(k.h), sp: r2(k.speed), dr: k.drift, tr: k.tier, air: k.air, boost: k.boostT > 0, fall: k.fallT > 0 },
+        s: { x: r2(k.x), y: r2(k.y), z: r2(k.z), h: r2(k.h), sp: r2(k.speed), dr: k.drift, tr: k.tier, air: k.air, boost: k.boostT > 0, fall: k.fallT > 0, fl: k.fireLevel },
       });
     }
     this.interpolate();
@@ -133,16 +155,20 @@ export class RaceClient {
   private step(inp: Input): void {
     const k = this.me;
     if (this.clock < 0) {
-      // Countdown: hold the gas at the right moment for a rocket start.
+      // Countdown: build rev needle; landing in the sweet spot gives Rocket Start, redlining stalls!
       this.holdT = inp.throttle > 0.5 ? this.holdT + DT : 0;
+      this.rev = inp.throttle > 0.5 ? Math.min(1, this.rev + DT * 0.52) : Math.max(0, this.rev - DT * 0.9);
       k.steerVis += (inp.steer - k.steerVis) * 0.15;
       return;
     }
     if (!this.started) {
       this.started = true;
-      if (this.holdT > 0.25 && this.holdT < 1.1) {
+      if ((this.rev >= 0.45 && this.rev <= 0.94) || (this.holdT > 0.25 && this.holdT < 1.15 && this.rev <= 0.94)) {
         applyBuff(k, 'start');
         this.onEvent({ k: 'mt', tier: 2 }, true);
+      } else if (this.rev > 0.95) {
+        k.spinT = 0.7;
+        this.onEvent({ k: 'stall' }, true);
       }
     }
     if (this.grapId) {
@@ -152,16 +178,18 @@ export class RaceClient {
         k.grapZ = t.z;
       } else this.grapId = '';
     }
-    const ev = stepKart(k, k.finished ? { throttle: 0.6, steer: autoSteer(this.track, k), drift: false } : inp, this.track, DT, this.pads);
+    const ai = k.finished ? { throttle: this.arena ? 0 : 0.6, steer: this.arena ? 0 : autoSteer(this.track, k), drift: false } : inp;
+    const ev = this.arena ? stepArenaKart(k, ai, this.arena, DT) : stepKart(k, ai, this.track, DT, this.pads);
     const draft = slipstream(k, [...this.others.values()].map((o) => o.kart), DT);
     if (draft) ev.push(draft);
     for (const e of ev) {
       if (e.k === 'mt') this.send({ t: 'mt', tier: e.tier });
+      if (e.k === 'chain') this.send({ t: 'mt', tier: e.tier, chain: true });
       if (e.k === 'wall') {
         if (this.clock - this.lastWall < 0.4) continue;
         this.lastWall = this.clock;
       }
-      if (e.k === 'lap' && e.lap > this.laps) k.finished = true;
+      if (!this.arena && e.k === 'lap' && e.lap > this.laps) k.finished = true;
       this.onEvent(e, true);
     }
     for (const o of this.others.values()) {
@@ -195,6 +223,7 @@ export class RaceClient {
     // Pull the clock estimate toward what the room says, gently.
     this.serverT = Math.abs(this.serverT - s.t) > 0.5 ? s.t : lerp(this.serverT, s.t, 0.1);
     this.boxes = s.b;
+    if (s.sp !== undefined) this.sprinkles = s.sp;
     // Line the countdown up with the room's, so a slow connection doesn't start late.
     if (this.clock < 0 && s.t > this.clock && s.t - this.clock < 1.5) this.clock = s.t;
     for (const row of s.k) {
@@ -202,6 +231,9 @@ export class RaceClient {
       if (id === this.myId) {
         this.place = row[9] as number;
         this.meter = row[11] as number;
+        if (row[12] !== undefined) this.me.sprinkles = Number(row[12]);
+        if (row[14] !== undefined) this.me.toppings = Number(row[14]);
+        if (row[15] !== undefined) this.me.kos = Number(row[15]);
       }
     }
   }
@@ -252,19 +284,25 @@ export class RaceClient {
       k.grapT = fl & Flag.Grapple ? 1 : 0;
       k.fallT = fl & Flag.Fall ? 1 : 0;
       k.finished = !!(fl & Flag.Finished);
+      if (rb[12] !== undefined) k.sprinkles = Number(rb[12]);
+      if (rb[13] !== undefined) k.fireLevel = Number(rb[13]) as 0 | 1 | 2 | 3;
+      if (rb[14] !== undefined) k.toppings = Number(rb[14]);
+      if (rb[15] !== undefined) k.kos = Number(rb[15]);
       k.steerVis += (Math.max(-1, Math.min(1, wrapAngle(k.h - prevH) * 25)) - k.steerVis) * 0.2;
       k.t += 1 / 60;
     }
     // Objects: interpolate ones present in both snapshots.
     const objA = new Map(a.s.o.map((r) => [r[0] as number, r]));
     const seen = new Set<number>();
+    let closestInc: { kind: string; dist: number } | null = null;
     for (const rb of b.s.o) {
       const id = rb[0] as number;
       const ra = objA.get(id) ?? rb;
       seen.add(id);
       let v = this.objs.get(id);
-      if (!v) this.objs.set(id, (v = { id, kind: rb[1] as string, x: 0, y: 0, z: 0, seen: 0, owner: '' }));
+      if (!v) this.objs.set(id, (v = { id, kind: rb[1] as string, x: 0, y: 0, z: 0, seen: 0, owner: '', target: '' }));
       v.owner = (rb[5] as string | undefined) ?? '';
+      v.target = (rb[6] as string | undefined) ?? '';
       const holder = v.owner ? (v.owner === this.myId ? this.me : this.others.get(v.owner)?.kart) : undefined;
       if (holder) {
         // Trailing behind a kart: follow the kart as drawn here, not the room's delayed position.
@@ -276,7 +314,12 @@ export class RaceClient {
       v.x = lerp(ra[2] as number, rb[2] as number, f);
       v.y = lerp(ra[3] as number, rb[3] as number, f);
       v.z = lerp(ra[4] as number, rb[4] as number, f);
+      if (v.target === this.myId && (v.kind === 'taffy' || v.kind === 'rocket')) {
+        const dist = Math.hypot(v.x - this.me.x, v.z - this.me.z);
+        if (!closestInc || dist < closestInc.dist) closestInc = { kind: v.kind, dist };
+      }
     }
+    this.incoming = closestInc;
     for (const id of this.objs.keys()) if (!seen.has(id)) this.objs.delete(id);
   }
 
@@ -312,6 +355,13 @@ export class RaceClient {
         break;
       case 'ability':
         mine = e.id === this.myId;
+        break;
+      case 'ko':
+        if (e.id === this.myId) {
+          mine = true;
+          k.toppings = e.toppingsLeft;
+          if (k.toppings <= 0) k.finished = true;
+        }
         break;
       case 'finish':
         if (e.id === this.myId) {

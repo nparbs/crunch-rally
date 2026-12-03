@@ -1,6 +1,18 @@
 // The racers. Stats run 1..5; they only nudge the kart, so every racer can win.
 
-export type AbilityId = 'ghostPepper' | 'brineWave' | 'sugarRush' | 'popBurst' | 'stinkBomb' | 'colaRocket' | 'gummyGrapple' | 'healthKick';
+export type AbilityId =
+  | 'ghostPepper'
+  | 'brineWave'
+  | 'sugarRush'
+  | 'popBurst'
+  | 'stinkBomb'
+  | 'colaRocket'
+  | 'gummyGrapple'
+  | 'healthKick'
+  | 'campfire'
+  | 'pretzelKnot'
+  | 'bagPop'
+  | 'sushiRoll';
 
 export interface CharacterDef {
   id: string;
@@ -32,6 +44,10 @@ export const ABILITIES: Record<AbilityId, AbilityDef> = {
   colaRocket: { id: 'colaRocket', name: 'Cola Rocket', text: 'Shake the can and fire a fizzing rocket that hunts down whoever is in first.' },
   gummyGrapple: { id: 'gummyGrapple', name: 'Gummy Grapple', text: 'Stretch out, grab the kart ahead and slingshot past it.' },
   healthKick: { id: 'healthKick', name: 'Health Kick', text: 'Force-feed vegetables to everyone just ahead. They feel sluggish for a while.' },
+  campfire: { id: 'campfire', name: 'Campfire', text: 'Toasty speed burst that leaves sticky marshmallow goo behind you.' },
+  pretzelKnot: { id: 'pretzelKnot', name: 'Tie the Knot', text: 'Fling a giant spinning pretzel boomerang up the road and back.' },
+  bagPop: { id: 'bagPop', name: 'Pop the Bag', text: 'Burst open with a five-chip shrapnel blast straight ahead.' },
+  sushiRoll: { id: 'sushiRoll', name: 'Roll Up', text: 'Armored seaweed roll surge that shields you and knocks rivals aside.' },
 };
 
 export const CHARACTERS: CharacterDef[] = [
@@ -82,6 +98,30 @@ export const CHARACTERS: CharacterDef[] = [
     bio: 'A vegetable who snuck into the snack league to make everyone eat better.',
     color: 0x2f8f3a, accent: 0xb7d98b, kart: 0xf2f2f2,
     speed: 3, accel: 3, handling: 4, weight: 2, ability: 'healthKick',
+  },
+  {
+    id: 'mallow', name: 'Mallow', snack: 'toasted marshmallow',
+    bio: 'Golden-brown on top, molten goo underneath. Loves a campfire.',
+    color: 0xfff3df, accent: 0xc97b36, kart: 0x6b3a24,
+    speed: 3, accel: 4, handling: 3, weight: 2, ability: 'campfire',
+  },
+  {
+    id: 'twist', name: 'Twist', snack: 'salted pretzel',
+    bio: 'All wound up with crisp salt crystals and zero chill in hairpins.',
+    color: 0xb86b28, accent: 0xfff7e6, kart: 0x2d7a4f,
+    speed: 4, accel: 3, handling: 4, weight: 2, ability: 'pretzelKnot',
+  },
+  {
+    id: 'spud', name: 'Spud', snack: 'potato chip bag',
+    bio: 'Seventy percent air, thirty percent crunch, one hundred percent loud.',
+    color: 0xe63b2e, accent: 0xffd23f, kart: 0x1f5ca8,
+    speed: 4, accel: 4, handling: 2, weight: 3, ability: 'bagPop',
+  },
+  {
+    id: 'nori', name: 'Nori', snack: 'sushi roll',
+    bio: 'Tightly rolled and battle-ready. Soy sauce on standby.',
+    color: 0x1f3a2e, accent: 0xff7a5c, kart: 0xfff4e0,
+    speed: 3, accel: 3, handling: 4, weight: 4, ability: 'sushiRoll',
   },
 ];
 

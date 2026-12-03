@@ -123,6 +123,8 @@ class Inst {
 interface SceneryData {
   clouds: THREE.Object3D[];
   ants: THREE.Object3D[];
+  crowd: { obj: THREE.Object3D; baseY: number; ph: number }[];
+  eq: THREE.Object3D[];
   glow: THREE.MeshStandardMaterial | null;
 }
 
@@ -135,7 +137,7 @@ export function buildScenery(track: Track): THREE.Group {
 
   const group = new THREE.Group();
   group.name = 'scenery';
-  const ud: SceneryData = { clouds: [], ants: [], glow: null };
+  const ud: SceneryData = { clouds: [], ants: [], crowd: [], eq: [], glow: null };
   group.userData = ud as unknown as Record<string, unknown>;
 
   // ---- materials (cached) ----
@@ -224,9 +226,41 @@ export function buildScenery(track: Track): THREE.Group {
 
   if (th.props === 'picnic') buildPicnic();
   else if (th.props === 'freezer') buildFreezer();
+  else if (th.props === 'sushi') buildSushi();
+  else if (th.props === 'diner') buildDiner();
   else buildNacho();
+  buildGrandstands();
   finish();
   return group;
+
+  function buildGrandstands() {
+    // Trackside bleachers on the outside of the start straight with animated cheering mascot spectators.
+    const specGeo = new THREE.SphereGeometry(0.65, 8, 6);
+    const specCols = [0xe8443a, 0xffd23f, 0x3bd1ff, 0x5cc24a, 0xff8fc7, 0xff7a1a, 0x9b59ff, 0xffffff];
+    const p = track.pointAt(28, 0);
+    const side = track.def.id === 'picnic' ? -1 : 1;
+    const lat = side * (track.w[track.indexAt(28)] / 2 + 16);
+    const gPos = track.pointAt(28, lat);
+    const yaw = Math.PI / 2 - p.h + (side < 0 ? Math.PI : 0);
+    circles.push([gPos.x, gPos.z, 20]);
+    shaded.at(gPos.x, gPos.z, yaw, 1, gPos.y);
+    shaded.add(box, 0x3b3f4c, [0, 1.5, 0], [0, 0, 0], [22, 3, 7]);
+    shaded.add(box, 0x52586a, [0, 3.6, -1.8], [0, 0, 0], [22, 1.8, 4.5]);
+    shaded.add(box, 0x676f86, [0, 5.4, -3.4], [0, 0, 0], [22, 1.8, 2.8]);
+    shaded.add(box, th.curbA, [0, 7.2, -4.6], [0, 0, 0], [22.6, 0.8, 1.2]);
+    // Crowd dots bouncing along the bleachers.
+    for (let row = 0; row < 3; row++) {
+      for (let c = -9; c <= 9; c += 2.2) {
+        const col = specCols[Math.abs(Math.round(c * 3 + row)) % specCols.length];
+        const m = new THREE.Mesh(specGeo, new THREE.MeshLambertMaterial({ color: col }));
+        const localV = new THREE.Vector3(c, 3.6 + row * 1.8, 1.2 - row * 1.9);
+        localV.applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+        m.position.set(gPos.x + localV.x, gPos.y + localV.y, gPos.z + localV.z);
+        group.add(m);
+        ud.crowd.push({ obj: m, baseY: m.position.y, ph: c * 0.7 + row * 1.4 });
+      }
+    }
+  }
 
   // =====================================================================================
   function buildPicnic() {
@@ -597,7 +631,7 @@ export function buildScenery(track: Track): THREE.Group {
         peas.add([px, r * 0.9, pz], [R(0, 3), R(0, 3), 0], r, pick(peaCols));
       }
     };
-    for (const [bx, bz, yaw] of [[-172, -120, 0.5], [215, -40, 2.4], [40, 62, -0.3]] as [number, number, number][]) {
+    for (const [bx, bz, yaw] of [[-172, -120, 0.5], [215, -40, 2.4], [-145, -60, -0.3]] as [number, number, number][]) {
       if (!place(bx, bz, 14)) continue;
       shaded.at(bx, bz, yaw);
       shaded.add(box, 0x3fae4a, [0, 2.6, 0], [0, 0, 0.06], [17, 5, 11]);
@@ -744,9 +778,98 @@ export function buildScenery(track: Track): THREE.Group {
       group.add(m);
     }
   }
+
+  // =====================================================================================
+  function buildSushi() {
+    ud.glow = mat('lanternGlow', () => new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, emissive: 0xff6b35, emissiveIntensity: 1.2 }));
+    // Giant sushi platters & nigiri in the infield.
+    const C = { x: 45, z: 58 };
+    circles.push([C.x, C.z, 26]);
+    shaded.at(C.x, C.z, 0.3);
+    shaded.add(box, 0x2a1b12, [0, 1, 0], [0, 0, 0], [34, 2, 24]);
+    // Salmon & tuna nigiri.
+    for (const [dx, dz, fishCol] of [[-9, -4, 0xff7a5c], [9, -4, 0xd9383a], [-9, 6, 0xffcc4d], [9, 6, 0xff7a5c]] as [number, number, number][]) {
+      shaded.at(C.x + dx, C.z + dz, R(-0.2, 0.2));
+      shaded.add(box, 0xfff8eb, [0, 3.8, 0], [0, 0, 0], [10, 3.6, 5.8]);
+      shaded.add(box, fishCol, [0, 6.2, 0], [0, 0, 0], [11.2, 1.5, 6.2]);
+      shaded.add(box, 0x1e382b, [0, 4.7, 0], [0, 0, 0], [2.4, 5.2, 6.5]);
+    }
+    // Giant soy sauce bottle tower.
+    shaded.at(-35, 60, 0);
+    circles.push([-35, 60, 14]);
+    shaded.add(cyl10, 0x26140c, [0, 8, 0], [0, 0, 0], [8, 16, 8]);
+    shaded.add(cyl10, 0xd8321c, [0, 18, 0], [0, 0, 0], [5.5, 4.5, 5.5]);
+    shaded.add(box, 0xfff3d6, [0, 8, 7.6], [0, 0, 0], [7, 8, 0.8]);
+
+    // Bamboo stalks & glowing paper lanterns around the perimeter.
+    const bambooCols = [0x3b8c3e, 0x52a849, 0x2e7332];
+    scatter(42, -160, 220, -110, 180, () => R(3, 5), (x, z) => {
+      const h = R(18, 36);
+      shaded.at(x, z, R(0, 6));
+      shaded.add(cyl10, pick(bambooCols), [0, h / 2, 0], [0, 0, R(-0.04, 0.04)], [1.6, h, 1.6]);
+      shaded.add(ico0, 0x5cc24a, [0, h, 0], [0, 0, 0], [4, 2.2, 4]);
+    });
+    scatter(22, -150, 210, -100, 170, 5, (x, z) => {
+      shaded.at(x, z, 0);
+      shaded.add(cyl10, 0x2a1a10, [0, 7, 0], [0, 0, 0], [0.5, 14, 0.5]);
+      shaded.add(box, 0x2a1a10, [2, 13.8, 0], [0, 0, 0], [4.5, 0.5, 0.5]);
+      glowB.at(x, z, 0);
+      glowB.add(ico1, 0xff5a36, [4, 11.8, 0], [0, 0, 0], [2.1, 2.8, 2.1]);
+    });
+  }
+
+  // =====================================================================================
+  function buildDiner() {
+    ud.glow = mat('neonGlow', () => new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, emissive: 0xff3fd2, emissiveIntensity: 1.3 }));
+    // Retro Jukebox with animated neon equalizer bars in the infield!
+    const J = { x: 35, z: -72 };
+    circles.push([J.x, J.z, 26]);
+    shaded.at(J.x, J.z, -0.35);
+    shaded.add(box, 0x6e2b24, [0, 10, 0], [0, 0, 0], [20, 20, 11]);
+    shaded.add(cyl10, 0xd6453a, [0, 20, 0], [Math.PI / 2, 0, 0], [10, 11.2, 10]);
+    glowB.at(J.x, J.z, -0.35);
+    glowB.add(box, 0x3bf0ff, [-10.2, 11, 0], [0, 0, 0], [0.9, 18, 10]);
+    glowB.add(box, 0xff3fd2, [10.2, 11, 0], [0, 0, 0], [0.9, 18, 10]);
+    // Animated equalizer bars on front of jukebox.
+    const eqCols = [0x3bf0ff, 0xffd23f, 0xff3fd2, 0x4cd964, 0xff7a1a];
+    for (let i = 0; i < 5; i++) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(2.4, 8, 1.2), new THREE.MeshBasicMaterial({ color: eqCols[i] }));
+      const lv = new THREE.Vector3((i - 2) * 3.1, 10, 5.8).applyAxisAngle(new THREE.Vector3(0, 1, 0), -0.35);
+      bar.position.set(J.x + lv.x, lv.y, J.z + lv.z);
+      bar.rotation.y = -0.35;
+      bar.userData = { ph: i * 1.1 };
+      group.add(bar);
+      ud.eq.push(bar);
+    }
+
+    // Giant double cheeseburger & strawberry milkshakes!
+    for (const [bx, bz] of [[-48, -96], [85, -75]] as [number, number][]) {
+      if (!place(bx, bz, 16)) continue;
+      shaded.at(bx, bz, R(0, 6));
+      shaded.add(cyl10, 0xe0a85a, [0, 2, 0], [0, 0, 0], [10, 4, 10]);
+      shaded.add(cyl10, 0x5c3018, [0, 5.2, 0], [0, 0, 0], [10.6, 2.4, 10.6]);
+      shaded.add(box, 0xffd23f, [0, 6.8, 0], [0, 0.5, 0], [16, 0.8, 16]);
+      shaded.add(cyl10, 0x5cc24a, [0, 7.8, 0], [0, 0, 0], [11, 1.2, 11]);
+      shaded.add(ico1, 0xe0a85a, [0, 10, 0], [0, 0, 0], [10, 4.5, 10]);
+    }
+    scatter(26, -180, 220, -220, 60, 5, (x, z) => {
+      // Neon streetlamps + giant milkshakes.
+      if (rnd() < 0.55) {
+        shaded.at(x, z, 0);
+        shaded.add(cyl10, 0x454a66, [0, 7, 0], [0, 0, 0], [0.6, 14, 0.6]);
+        glowB.at(x, z, 0);
+        glowB.add(box, pick([0x3bf0ff, 0xff3fd2, 0xffd23f]), [0, 14.5, 0], [0, R(0, 3), 0], [3.2, 1.1, 1.1]);
+      } else {
+        shaded.at(x, z, R(0, 6));
+        shaded.add(cyl10, 0xff8fc7, [0, 5.5, 0], [0, 0, 0], [3.5, 11, 2.4]);
+        shaded.add(ico1, 0xfff8f0, [0, 11.8, 0], [0, 0, 0], [3.7, 2.5, 3.7]);
+        shaded.add(cyl10, 0xe8443a, [0.8, 14.5, 0], [0, 0, -0.25], [0.35, 6, 0.35]);
+      }
+    });
+  }
 }
 
-/** Cheap idle motion: clouds drift, ants wiggle, the crater glow pulses. */
+/** Cheap idle motion: clouds drift, ants wiggle, crowd cheers, jukebox pulses. */
 export function animateScenery(group: THREE.Group, t: number): void {
   const ud = group.userData as Partial<SceneryData>;
   if (ud.clouds)
@@ -759,6 +882,15 @@ export function animateScenery(group: THREE.Group, t: number): void {
       const { by, ph } = a.userData as { by: number; ph: number };
       a.rotation.y = by + Math.sin(t * 3.2 + ph) * 0.14;
       a.position.y = 0.03 + Math.abs(Math.sin(t * 7 + ph)) * 0.12;
+    }
+  if (ud.crowd)
+    for (const c of ud.crowd) {
+      c.obj.position.y = c.baseY + Math.abs(Math.sin(t * 6.5 + c.ph)) * 0.55;
+    }
+  if (ud.eq)
+    for (const b of ud.eq) {
+      const ph = (b.userData.ph as number) ?? 0;
+      b.scale.y = 0.4 + 0.85 * Math.abs(Math.sin(t * 5.2 + ph));
     }
   if (ud.glow) ud.glow.emissiveIntensity = 1.1 + 0.35 * Math.sin(t * 2.2) + 0.15 * Math.sin(t * 5.3);
 }

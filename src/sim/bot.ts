@@ -16,6 +16,7 @@ export interface Brain {
   itemWait: number;
   abilityWait: number;
   sloppy: number; // steering noise
+  chainCap: boolean; // hard CPUs occasionally do CTR chain taps
 }
 
 export type CpuLevel = 'easy' | 'normal' | 'hard';
@@ -34,6 +35,7 @@ export function newBrain(rand: () => number, level: CpuLevel = 'normal'): Brain 
     itemWait: (easy ? 1.5 : 0.6) + rand() * 2,
     abilityWait: (easy ? 1.5 : 0.5) + rand() * 3,
     sloppy: easy ? 0.12 + rand() * 0.12 : hard ? 0.03 + rand() * 0.05 : 0.05 + rand() * 0.12,
+    chainCap: hard || (!easy && rand() < 0.35),
   };
 }
 
@@ -68,11 +70,13 @@ export function botThink(r: Racer, race: Race): { input: Input; useItem: boolean
 
   // Drift through bends that are sharp enough to be worth it.
   let drift = false;
+  let boostTap = false;
   const sharp = Math.abs(tr.turnAhead(loc.i, 22));
   if (k.drift !== 0) {
     const overshoot = err * k.drift < -0.35;
     const easing = Math.abs(tr.turnAhead(loc.i, 10)) < 0.12 && k.tier >= 1;
     drift = !(overshoot || (k.tier >= b.driftTarget && easing) || (k.tier >= 3 && easing));
+    if (drift && b.chainCap && k.tier >= 2 && k.driftChain < 2 && sharp > 0.45) boostTap = true;
   } else if (sharp > 0.55 && k.speed > 15 && Math.abs(err) > 0.12 && Math.abs(err) < 0.9) {
     drift = true;
   }
@@ -107,7 +111,101 @@ export function botThink(r: Racer, race: Race): { input: Input; useItem: boolean
     k.grapZ = g.z;
   }
 
-  return { input: { throttle, steer, drift }, useItem, useAbility };
+  return { input: { throttle, steer, drift, boostTap }, useItem, useAbility };
+}
+
+/** CPU steering and tactics in Topping Battle arenas. */
+export function botBattleThink(r: Racer, race: Race): { input: Input; useItem: boolean; useAbility: boolean } {
+  const b = r.brain!;
+  const k = r.kart;
+  const arena = race.arena!;
+  const dt = 1 / 60;
+  if (k.toppings <= 0 || k.finished) {
+    return { input: { throttle: 0, steer: 0, drift: false }, useItem: false, useAbility: false };
+  }
+
+  let tx = 0, tz = 0;
+  let foundTarget = false;
+
+  // Seek nearest active crate when empty-handed.
+  if (!r.item && r.rolling <= 0) {
+    let bestD = Infinity;
+    for (const box of race.boxes) {
+      if (box.t > 0) continue;
+      const d = Math.hypot(box.x - k.x, box.z - k.z);
+      if (d < bestD) {
+        bestD = d;
+        tx = box.x;
+        tz = box.z;
+        foundTarget = true;
+      }
+    }
+  }
+
+  // Otherwise hunt nearest active rival.
+  if (!foundTarget) {
+    let bestD = Infinity;
+    for (const o of race.racers) {
+      if (o === r || o.kart.toppings <= 0) continue;
+      const d = Math.hypot(o.kart.x - k.x, o.kart.z - k.z);
+      if (d < bestD) {
+        bestD = d;
+        tx = o.kart.x;
+        tz = o.kart.z;
+        foundTarget = true;
+      }
+    }
+  }
+
+  if (!foundTarget) {
+    tx = Math.cos(k.t * 0.5) * 25;
+    tz = Math.sin(k.t * 0.5) * 25;
+  }
+
+  // Obstacle & wall avoidance nudge.
+  let want = Math.atan2(tz - k.z, tx - k.x);
+  for (const pil of arena.pillars) {
+    const dx = pil.x - k.x, dz = pil.z - k.z;
+    const d = Math.hypot(dx, dz);
+    if (d < pil.r + 7) {
+      const away = Math.atan2(-dz, -dx);
+      want = want + wrapAngle(away - want) * 0.65;
+    }
+  }
+  const edgeD = Math.hypot(k.x, k.z);
+  if (edgeD > arena.radius - 7) {
+    const inward = Math.atan2(-k.z, -k.x);
+    want = want + wrapAngle(inward - want) * 0.7;
+  }
+
+  const err = wrapAngle(want - k.h);
+  let steer = clamp(err * 2.4 + Math.sin(k.t * 2.1 + b.lane * 7) * b.sloppy, -1, 1);
+  let throttle = Math.abs(err) > 1.5 ? 0.35 : 1;
+  if (k.speed < 2 && Math.abs(err) > 2.2) {
+    throttle = -1;
+    steer = -steer;
+  }
+
+  let useItem = false;
+  if (r.item && r.rolling <= 0) {
+    b.itemWait -= dt;
+    if (b.itemWait <= 0) {
+      if (r.item === 'jawbreaker') useItem = nearby(r, race, 48, 0.88).length > 0 || b.itemWait < -4;
+      else useItem = true;
+      if (useItem) b.itemWait = 0.5 + Math.random() * 1.5;
+    }
+  }
+
+  let useAbility = false;
+  if (r.meter >= 1) {
+    b.abilityWait -= dt;
+    if (b.abilityWait <= 0) {
+      useAbility = nearby(r, race, 35, -2).length > 0 || b.abilityWait < -5;
+      if (useAbility) b.abilityWait = 0.6 + Math.random() * 2;
+    }
+  }
+
+  return { input: { throttle, steer, drift: false }, useItem, useAbility };
 }
 
 function nearby(r: Racer, race: Race, range: number, cone: number): Racer[] {
@@ -144,10 +242,14 @@ function wantsAbility(r: Racer, race: Race): boolean {
       return nearby(r, race, 30, 0.3).length > 0;
     case 'gummyGrapple':
       return nearby(r, race, 60, 0.6).length > 0;
+    case 'bagPop':
+    case 'pretzelKnot':
+      return nearby(r, race, 42, 0.7).length > 0;
     case 'colaRocket':
       return r.place > 0;
     case 'brineWave':
     case 'ghostPepper':
+    case 'campfire':
       return race.racers.some((o) => o.place === r.place + 1);
     default:
       return true;

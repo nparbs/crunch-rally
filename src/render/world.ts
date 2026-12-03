@@ -5,12 +5,13 @@ import { charById } from '../sim/characters';
 import type { Kart } from '../sim/kart';
 import type { Track } from '../sim/track';
 import type { RaceClient } from '../game/raceClient';
-import { crateSpots } from '../sim/race';
+import { crateSpots, sprinkleSpots } from '../sim/race';
 import { buildItem, buildRacer, disposeObject, type RacerModel } from './models';
 import { animateScenery, buildScenery } from './props';
-import { buildTrack } from './trackMesh';
+import { buildArena, buildTrack } from './trackMesh';
 
 export const TIER_COLORS = [0xffffff, 0x4fd8ff, 0xff9a1f, 0xff3fd2];
+const FIRE_COLORS = [0xff9a1f, 0xff9a1f, 0xff3fd2, 0x3bf0ff] as const;
 
 interface RacerView {
   model: RacerModel;
@@ -33,6 +34,41 @@ interface RacerView {
   si: number;
   off: boolean;
   frame: number;
+  trickRot: number;
+}
+
+/** Instanced pool of drift skid marks stamped under rear wheels. */
+class SkidMarks {
+  readonly mesh: THREE.InstancedMesh;
+  private next = 0;
+  private dummy = new THREE.Object3D();
+  private c = new THREE.Color();
+  constructor(readonly max = 320) {
+    const geo = new THREE.PlaneGeometry(0.45, 1.0);
+    geo.rotateX(-Math.PI / 2);
+    this.mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false }), max);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
+    this.clear();
+  }
+  clear(): void {
+    this.dummy.scale.set(0, 0, 0);
+    this.dummy.updateMatrix();
+    for (let i = 0; i < this.max; i++) this.mesh.setMatrixAt(i, this.dummy.matrix);
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+  stamp(x: number, y: number, z: number, yaw: number, color: number): void {
+    const i = this.next;
+    this.next = (this.next + 1) % this.max;
+    this.dummy.position.set(x, y + 0.05, z);
+    this.dummy.rotation.set(0, Math.PI / 2 - yaw, 0);
+    this.dummy.scale.set(1, 1, 1);
+    this.dummy.updateMatrix();
+    this.mesh.setMatrixAt(i, this.dummy.matrix);
+    this.mesh.setColorAt(i, this.c.setHex(color));
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
 }
 
 /** A small pool of instanced particles. */
@@ -168,15 +204,19 @@ export class World {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera = new THREE.PerspectiveCamera(70, 1, 0.3, 3000);
   private scene = new THREE.Scene();
+  private hemi = new THREE.HemisphereLight(0xffffff, 0x667744, 1.4);
   private sun = new THREE.DirectionalLight(0xffffff, 2.2);
   private trackGroup: THREE.Group | null = null;
   private scenery: THREE.Group | null = null;
+  private skyDome: THREE.Mesh | null = null;
   private racers = new Map<string, RacerView>();
   private boxes: THREE.Object3D[] = [];
+  private sprinkles: THREE.Object3D[] = [];
   private objs = new Map<number, THREE.Object3D>();
   private particles: Particles;
+  private skids: SkidMarks;
   private speedLines: SpeedLines;
-  private preview: { model: RacerModel; group: THREE.Group } | null = null;
+  private preview: { model: RacerModel; group: THREE.Group; ring: THREE.Mesh; popT: number } | null = null;
   private podium: { group: THREE.Group; slots: PodiumSlot[] } | null = null;
   private camYaw = 0;
   private camPos = new THREE.Vector3();
@@ -210,13 +250,14 @@ export class World {
   constructor(canvas: HTMLCanvasElement) {
     this.lowPower = matchMedia('(pointer: coarse)').matches;
     this.particles = new Particles(this.lowPower ? 360 : 760);
+    this.skids = new SkidMarks(this.lowPower ? 120 : 320);
     this.speedLines = new SpeedLines(this.lowPower ? 14 : 26);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.lowPower, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.lowPower ? 1.5 : 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = !this.lowPower;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x667744, 1.4));
+    this.scene.add(this.hemi);
     this.sun.position.set(60, 120, 40);
     this.sun.castShadow = !this.lowPower;
     this.sun.shadow.mapSize.set(1024, 1024);
@@ -227,6 +268,7 @@ export class World {
     sc.far = 300;
     this.scene.add(this.sun, this.sun.target);
     this.scene.add(this.particles.mesh);
+    this.scene.add(this.skids.mesh);
     this.camera.add(this.speedLines.mesh);
     this.scene.add(this.camera);
     this.resize();
@@ -255,19 +297,37 @@ export class World {
       disposeObject(this.preview.group);
     }
     const group = new THREE.Group();
-    const model = buildRacer(charById(charId));
+    const def = charById(charId);
+    const model = buildRacer(def);
     group.add(model.root);
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.4, 0.4, 32), new THREE.MeshLambertMaterial({ color: 0xffe2a8 }));
-    disc.position.y = -0.2;
+    // Arcade showroom turntable with checkered edge ring and spotlight backdrop.
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(3.3, 3.6, 0.45, 36), new THREE.MeshLambertMaterial({ color: 0xffe2a8 }));
+    disc.position.y = -0.22;
     disc.receiveShadow = true;
     group.add(disc);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(3.45, 0.14, 8, 36), new THREE.MeshBasicMaterial({ color: def.color }));
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.02;
+    group.add(ring);
+    const stage = new THREE.Mesh(new THREE.CylinderGeometry(16, 16, 0.2, 32), new THREE.MeshLambertMaterial({ color: 0xffa042 }));
+    stage.position.y = -0.5;
+    stage.receiveShadow = true;
     this.scene.add(group);
-    this.preview = { model, group };
+    group.add(stage);
+    this.preview = { model, group, ring, popT: 0.4 };
     this.scene.background = new THREE.Color(0xffb35c);
     this.scene.fog = null;
+    this.hemi.intensity = 1.4;
+    this.sun.intensity = 2.2;
     this.resetSun();
-    this.camera.fov = 70;
+    this.camera.fov = 66;
     this.camera.updateProjectionMatrix();
+  }
+
+  /** Trigger a joyful kart hop & exhaust flash when picking a racer. */
+  celebratePreview(): void {
+    if (!this.preview) return;
+    this.preview.popT = 0.45;
   }
 
   // ---- Podium -------------------------------------------------------------------------------
@@ -394,19 +454,37 @@ export class World {
     this.pull = 0;
     this.kick = 0;
     this.roll = 0;
+    this.skids.clear();
     const tr = rc.track;
+    const arena = rc.arena;
     const th = tr.def.theme;
-    this.scene.background = new THREE.Color(th.sky);
-    this.scene.fog = new THREE.Fog(th.fog, 120, this.lowPower ? 420 : 650);
-    this.trackGroup = buildTrack(tr);
-    this.scene.add(this.trackGroup);
-    this.scenery = buildScenery(tr);
-    const salsa = this.scenery.getObjectByName('salsa');
-    if (salsa) salsa.position.y += 0.6;
-    this.scene.add(this.scenery);
+    const isNight = !arena && !!th.night;
+    const skyBg = arena ? arena.theme.sky : th.sky;
+    const skyTop = arena ? arena.theme.skyTop : th.skyTop ?? th.sky;
+    const skyHor = arena ? arena.theme.skyHorizon : th.skyHorizon ?? th.fog;
+    const fogCol = arena ? arena.theme.fog : th.fog;
+    this.scene.background = new THREE.Color(skyBg);
+    this.scene.fog = new THREE.Fog(fogCol, 120, this.lowPower ? 420 : 680);
+    this.skyDome = buildSkyDome(skyTop, skyHor, isNight);
+    this.scene.add(this.skyDome);
+    this.hemi.intensity = isNight ? 0.65 : 1.4;
+    this.sun.intensity = isNight ? 1.0 : 2.2;
+
+    if (arena) {
+      this.trackGroup = buildArena(arena);
+      this.scene.add(this.trackGroup);
+    } else {
+      this.trackGroup = buildTrack(tr);
+      this.scene.add(this.trackGroup);
+      this.scenery = buildScenery(tr);
+      const salsa = this.scenery.getObjectByName('salsa');
+      if (salsa) salsa.position.y += 0.6;
+      this.scene.add(this.scenery);
+    }
 
     for (const e of rc.entrants) {
       const model = buildRacer(charById(e.char));
+      model.headlights.visible = isNight;
       const shield = buildItem('gum');
       shield.visible = false;
       model.root.add(shield);
@@ -415,7 +493,6 @@ export class World {
       model.root.add(aura);
       const tag = !e.bot && e.id !== rc.myId ? nameTag(e.name) : null;
       if (tag) model.root.add(tag);
-      // Little stars that circle a kart that has been hit.
       const stars = new THREE.Group();
       const sg = new THREE.OctahedronGeometry(0.22, 0), sm = new THREE.MeshBasicMaterial({ color: 0xffe14a });
       for (let i = 0; i < 4; i++) {
@@ -429,13 +506,26 @@ export class World {
       stars.visible = false;
       model.root.add(stars);
       this.scene.add(model.root);
-      this.racers.set(e.id, { model, shield, aura, tag, stars, roll: 0, spin: 0, sq: 0, sqv: 0, flash: 0, pBoost: 0, pTier: 0, pAir: false, pSpin: 0, si: -1, off: false, frame: 0 });
+      this.racers.set(e.id, { model, shield, aura, tag, stars, roll: 0, spin: 0, sq: 0, sqv: 0, flash: 0, pBoost: 0, pTier: 0, pAir: false, pSpin: 0, si: -1, off: false, frame: 0, trickRot: 0 });
     }
-    for (const p of crateSpots(tr)) {
+    const spots = arena ? arena.crates.map(([x, z]) => ({ x, y: 0, z })) : crateSpots(tr);
+    for (const p of spots) {
       const box = buildItem('crate');
       box.position.set(p.x, p.y + 1.3, p.z);
       this.scene.add(box);
       this.boxes.push(box);
+    }
+    const spSpots = arena
+      ? Array.from({ length: 12 }, (_, i) => {
+          const a = (i / 12) * Math.PI * 2, rad = i % 2 ? 28 : 42;
+          return { x: Math.cos(a) * rad, y: 0, z: Math.sin(a) * rad };
+        })
+      : sprinkleSpots(tr);
+    for (const p of spSpots) {
+      const sp = buildItem('sprinkle');
+      sp.position.set(p.x, p.y + 0.85, p.z);
+      this.scene.add(sp);
+      this.sprinkles.push(sp);
     }
     const me = rc.me;
     this.camYaw = me.h;
@@ -482,13 +572,14 @@ export class World {
 
   clearRace(): void {
     this.setGhost(null);
-    for (const g of [this.trackGroup, this.scenery]) {
+    this.skids.clear();
+    for (const g of [this.trackGroup, this.scenery, this.skyDome]) {
       if (g) {
         g.removeFromParent();
         disposeObject(g);
       }
     }
-    this.trackGroup = this.scenery = null;
+    this.trackGroup = this.scenery = this.skyDome = null;
     for (const v of this.racers.values()) {
       v.model.root.removeFromParent();
       disposeObject(v.model.root);
@@ -499,6 +590,11 @@ export class World {
       disposeObject(b);
     }
     this.boxes = [];
+    for (const sp of this.sprinkles) {
+      sp.removeFromParent();
+      disposeObject(sp);
+    }
+    this.sprinkles = [];
     for (const o of this.objs.values()) {
       o.removeFromParent();
       disposeObject(o);
@@ -531,14 +627,29 @@ export class World {
   render(dt: number, rc: RaceClient | null): void {
     this.time += dt;
     if (this.preview) {
-      const g = this.preview.group;
-      g.rotation.y += dt * 0.7;
+      const p = this.preview;
+      const g = p.group;
+      g.rotation.y += dt * 0.65;
+      if (p.popT > 0) {
+        p.popT = Math.max(0, p.popT - dt);
+        const u = Math.sin((p.popT / 0.45) * Math.PI);
+        p.model.root.position.y = u * 0.7;
+        p.model.body.scale.set(1 - u * 0.08, 1 + u * 0.14, 1 - u * 0.08);
+        for (const fm of p.model.flames) {
+          fm.visible = true;
+          fm.scale.set(1, 1, 1.3);
+        }
+      } else {
+        p.model.root.position.y = 0;
+        p.model.body.scale.set(1, 1, 1);
+        for (const fm of p.model.flames) fm.visible = false;
+      }
       const narrow = innerWidth < innerHeight;
-      this.camera.position.set(0, 2.6, narrow ? 9.5 : 7);
-      this.camera.lookAt(0, 1, 0);
-      if (narrow) this.camera.position.y += 1.2;
-      this.preview.model.driver.position.y = (this.preview.model.driver.userData.baseY ?? 0.5) + Math.abs(Math.sin(this.time * 3)) * 0.08;
-      for (const w of this.preview.model.wheels) w.rotation.x += dt * 4;
+      this.camera.position.set(0, 2.5, narrow ? 9.2 : 6.8);
+      this.camera.lookAt(0, 1.0, 0);
+      if (narrow) this.camera.position.y += 1.1;
+      p.model.driver.position.y = (p.model.driver.userData.baseY ?? 0.5) + Math.abs(Math.sin(this.time * 3)) * 0.08;
+      for (const w of p.model.wheels) w.rotation.x += dt * 4;
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -550,6 +661,21 @@ export class World {
       this.renderer.render(this.scene, this.camera);
       return;
     }
+    if (this.skyDome) this.skyDome.position.set(this.camPos.x, 0, this.camPos.z);
+    // Scroll conveyor belts & super boost pad textures + drive 3D countdown lights.
+    if (this.trackGroup) {
+      const ud = this.trackGroup.userData as { animatedTex?: THREE.Texture[]; lights?: THREE.MeshStandardMaterial[] };
+      if (ud.animatedTex) for (const tex of ud.animatedTex) tex.offset.y -= dt * 1.4;
+      if (ud.lights && ud.lights.length === 3) {
+        const clk = rc.clock;
+        for (let i = 0; i < 3; i++) {
+          const lm = ud.lights[i];
+          if (clk >= 0) lm.emissive.setHex(clk < 2 ? 0x3dff5a : 0x000000);
+          else if (clk > -3 + i) lm.emissive.setHex(0xff2b2b);
+          else lm.emissive.setHex(0x000000);
+        }
+      }
+    }
     for (const k of rc.allKarts()) this.drawKart(k, dt, rc);
     // Crates.
     this.boxes.forEach((b, i) => {
@@ -559,6 +685,14 @@ export class World {
       b.scale.setScalar(Math.max(0.001, s));
       b.rotation.y += dt * 1.4;
       b.position.y += Math.sin(this.time * 2.5 + i) * 0.004;
+    });
+    // Crunch Sprinkles.
+    this.sprinkles.forEach((sp, i) => {
+      const on = rc.sprinkles ? rc.sprinkles[i] !== '0' : true;
+      const target = on ? 1 : 0;
+      const s = sp.scale.x + (target - sp.scale.x) * Math.min(1, dt * (on ? 5 : 30));
+      sp.scale.setScalar(Math.max(0.001, s));
+      sp.rotation.y += dt * 3.0;
     });
     this.drawObjs(rc, dt);
     this.particles.update(dt);
@@ -588,12 +722,43 @@ export class World {
     m.body.rotation.y += (driftYaw + wobble + v.spin - m.body.rotation.y) * Math.min(1, dt * 12);
     if (k.spinT > 0) m.body.rotation.y = driftYaw + v.spin;
     m.body.rotation.z = k.drift * 0.08 + Math.sin(k.t * 30) * (k.drift ? 0.015 : 0) + wobble * 0.15;
-    m.body.rotation.x = k.air ? -0.12 : 0;
+    if (k.trickT > 0) {
+      v.trickRot += dt * 14;
+      m.body.rotation.x = v.trickRot;
+    } else {
+      v.trickRot = 0;
+      m.body.rotation.x = k.air ? -0.12 : 0;
+    }
     v.roll += (k.speed * dt) / 0.36;
     for (const w of m.wheels) w.rotation.x = v.roll;
     for (const w of m.frontWheels) w.rotation.y = -k.steerVis * 0.45;
+    m.steeringWheel.rotation.z = -k.steerVis * 0.65;
+    m.driver.rotation.z = -k.steerVis * 0.16;
     m.driver.position.y = (m.driver.userData.baseY ?? 0.5) + Math.abs(Math.sin(k.t * 10)) * 0.04 * Math.min(1, Math.abs(k.speed) / 10);
     m.driver.scale.y = k.slowT > 0 ? 0.85 : 1;
+    m.brakeMat.emissiveIntensity = k.speed < 0 || k.drift !== 0 ? 1.8 : 0.35;
+    // Dynamic 3D exhaust flames scaled & colored by fireLevel (orange -> magenta -> blue hyper flame!).
+    const boosting = k.boostT > 0;
+    const fl = boosting ? Math.max(1, k.fireLevel) : 0;
+    const fCol = FIRE_COLORS[fl] ?? 0xff9a1f;
+    for (const fm of m.flames) {
+      fm.visible = boosting;
+      if (boosting) {
+        (fm.material as THREE.MeshBasicMaterial).color.setHex(fCol);
+        const pulse = 0.85 + Math.sin(this.time * 42) * 0.25;
+        const len = (0.7 + fl * 0.45) * pulse;
+        const wid = 0.75 + fl * 0.18;
+        fm.scale.set(wid, wid, len);
+      }
+    }
+    // Battle mode floating toppings.
+    for (let i = 0; i < 3; i++) {
+      const orb = m.toppings[i];
+      if (rc.mode === 'battle' && i < k.toppings) {
+        orb.visible = true;
+        orb.position.y = 2.4 + Math.sin(this.time * 4.5 + i * 2.1) * 0.14;
+      } else orb.visible = false;
+    }
     v.shield.visible = k.shieldT > 0;
     if (v.shield.visible) v.shield.rotation.y += dt;
     v.aura.visible = k.sugarT > 0;
@@ -703,6 +868,14 @@ export class World {
       }
     }
     if (k.drift && !k.air) {
+      // Stamp drift skid marks under rear tires (every frame on desktop, half rate on lowPower).
+      if (Math.abs(k.speed) > 10 && (!lowP || v.frame % 2 === 0)) {
+        const skidCol = k.fireLevel >= 3 ? 0x3bf0ff : k.surface === 'ice' ? 0xdff5ff : 0x1a1410;
+        for (const side of [-1, 1]) {
+          const [sx, sz] = rearL(side, 0.72);
+          this.skids.stamp(sx, k.y, sz, k.h, skidCol);
+        }
+      }
       // Tyre smoke from the rear wheels.
       if (Math.abs(k.speed) > 8) {
         for (let i = this.rate(lowP ? 14 : 28, dt); i > 0; i--) {
@@ -724,10 +897,23 @@ export class World {
       }
     }
     if (k.boostT > 0) {
+      const fCol = k.fireLevel >= 3 ? [0x3bf0ff, 0xffffff] : k.fireLevel === 2 ? [0xff3fd2, 0xffd23f] : [0xffd23f, 0xff6a1f];
       for (let i = 0; i < 2; i++) {
         const side = i ? 0.35 : -0.35;
         const len = 6 + strength * 4;
-        P.emit(k.x - fx * 1.5 + rx * side, k.y + 0.55, k.z - fz * 1.5 + rz * side, -fx * len, 0.5, -fz * len, Math.random() < 0.5 ? 0xffd23f : 0xff6a1f, 0.5 + strength * 0.2, 0.2, 0);
+        P.emit(k.x - fx * 1.5 + rx * side, k.y + 0.55, k.z - fz * 1.5 + rz * side, -fx * len, 0.5, -fz * len, fCol[i % 2], 0.5 + strength * 0.25, 0.22, 0);
+      }
+    }
+    if (!k.air && k.surface === 'ice' && Math.abs(k.slip) > 0.15) {
+      for (let i = this.rate(lowP ? 10 : 20, dt); i > 0; i--) {
+        const [x, z] = rearL(Math.random() < 0.5 ? -1 : 1, 0.8);
+        P.emit(x, k.y + 0.15, z, (Math.random() - 0.5) * 3, 1.2 + Math.random(), (Math.random() - 0.5) * 3, 0xe8f8ff, 0.36, 0.35, 8);
+      }
+    }
+    if (!k.air && k.surface === 'griddle' && Math.abs(k.speed) > 8) {
+      for (let i = this.rate(lowP ? 8 : 16, dt); i > 0; i--) {
+        const [x, z] = rearL(Math.random() < 0.5 ? -1 : 1, 0.8);
+        P.emit(x, k.y + 0.15, z, (Math.random() - 0.5) * 2.5, 1.8 + Math.random() * 1.5, (Math.random() - 0.5) * 2.5, Math.random() < 0.5 ? 0xff7a1a : 0xffd23f, 0.24, 0.3, 10);
       }
     }
     if (k.draftT > 0.35 && Math.random() < 0.3 + k.draftT * 0.4) {
@@ -763,8 +949,11 @@ export class World {
       }
       const dx = v.x - o.position.x, dz = v.z - o.position.z;
       if (dx * dx + dz * dz > 0.0001 && (v.kind === 'taffy' || v.kind === 'rocket')) o.rotation.y = Math.atan2(dx, dz);
-      o.position.set(v.x, v.kind === 'jawbreaker' || v.kind === 'taffy' || v.kind === 'rocket' ? v.y - 0.3 : v.y + 0.02, v.z);
+      o.position.set(v.x, v.kind === 'jawbreaker' || v.kind === 'taffy' || v.kind === 'rocket' || v.kind === 'chip' ? v.y - 0.3 : v.y + 0.02, v.z);
       if (v.kind === 'jawbreaker') o.rotation.x += dt * 10;
+      if (v.kind === 'pretzel' || v.kind === 'chip') o.rotation.y += dt * 14;
+      if (v.kind === 'pea' || v.kind === 'barrel') o.rotation.z += dt * 4;
+      if (v.kind === 'geyser') o.scale.y = 0.85 + Math.sin(this.time * 24 + v.id) * 0.2;
       if (v.kind === 'flame') o.scale.setScalar(0.9 + Math.sin(this.time * 20 + v.id) * 0.15);
       if (v.kind === 'stink') o.rotation.y += dt * 0.5;
       if (v.kind === 'rocket' && Math.random() < 0.7) this.particles.emit(v.x, v.y, v.z, 0, 1, 0, 0xffffff, 0.6, 0.4, 0);
@@ -794,10 +983,14 @@ export class World {
     const back = (narrow ? 12 : 7.6) + this.pull;
     const up = (narrow ? 5.6 : 3.3) + this.pull * 0.12;
     const target = new THREE.Vector3(k.x - Math.cos(yaw) * back, (fall ? k.y + 6 : k.y) + up, k.z - Math.sin(yaw) * back);
-    if (rc.clock < -1.2) {
-      // Start: swing in from a wide view.
-      const a = (rc.clock + 3.2) / 2;
-      target.lerp(new THREE.Vector3(k.x + Math.cos(k.h) * 18 + 10, k.y + 9, k.z + Math.sin(k.h) * 18 - 6), Math.max(0, 1 - a));
+    if (rc.clock < -0.6) {
+      // Dramatic sweeping grid intro camera before snapping behind the kart.
+      const a = Math.max(0, Math.min(1, (rc.clock + 3.2) / 2.6));
+      target.lerp(new THREE.Vector3(k.x + Math.cos(k.h + 0.5) * 18, k.y + 7.5, k.z + Math.sin(k.h + 0.5) * 18), Math.pow(1 - a, 1.4));
+    } else if (k.finished) {
+      // Gentle celebratory victory orbit.
+      const ang = this.time * 0.9;
+      target.set(k.x + Math.cos(ang) * 9, k.y + 3.8, k.z + Math.sin(ang) * 9);
     }
     this.camPos.lerp(target, Math.min(1, dt * (this.lookT > 0 && this.lookT < 1 ? 14 : 8)));
     this.camera.position.copy(this.camPos);
@@ -822,6 +1015,35 @@ export class World {
     this.sun.position.set(k.x + 40, k.y + 90, k.z + 30);
     this.sun.target.position.set(k.x, k.y, k.z);
   }
+}
+
+function buildSkyDome(topHex: number, horHex: number, night: boolean): THREE.Mesh {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const g = c.getContext('2d')!;
+  const grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, '#' + topHex.toString(16).padStart(6, '0'));
+  grad.addColorStop(0.55, '#' + horHex.toString(16).padStart(6, '0'));
+  grad.addColorStop(1, '#' + horHex.toString(16).padStart(6, '0'));
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 256, 256);
+  if (night) {
+    g.fillStyle = '#ffffff';
+    for (let i = 0; i < 80; i++) {
+      const sx = ((i * 73) % 250) + 3;
+      const sy = ((i * 41) % 120) + 4;
+      g.globalAlpha = 0.4 + ((i * 19) % 6) * 0.1;
+      g.fillRect(sx, sy, i % 5 === 0 ? 2 : 1, i % 5 === 0 ? 2 : 1);
+    }
+    g.globalAlpha = 1;
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Mesh(
+    new THREE.SphereGeometry(1500, 20, 14),
+    new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false }),
+  );
 }
 
 function makeObj(kind: string): THREE.Object3D {

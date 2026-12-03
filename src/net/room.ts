@@ -2,9 +2,10 @@
 // No sockets here: the server wraps each connection as a Peer, and solo play uses one local Peer.
 
 import { CHARACTERS, charById } from '../sim/characters';
-import { Race, DT, type Entrant } from '../sim/race';
+import { SPEED_CLASSES, type SpeedClass } from '../sim/kart';
+import { Race, DT, type Entrant, type RaceMode } from '../sim/race';
 import { CPU_LEVELS } from '../sim/bot';
-import { TRACKS, trackById } from '../sim/tracks';
+import { ARENAS, TRACKS, arenaById, trackById } from '../sim/tracks';
 import { CUP_POINTS, MAX_RACERS, cleanName, type ClientMsg, type CupInfo, type PlayerInfo, type RoomSettings, type ServerMsg } from './protocol';
 
 export interface Peer {
@@ -88,7 +89,16 @@ export class Room {
     this.broadcastRoom();
     if (this.race && m.racing) {
       const resume = this.race.giveBack(peer.id) ?? undefined;
-      peer.send({ t: 'race', track: this.race.track.def.id, laps: this.race.laps, entrants: this.race.racers.map(({ id, name, char, bot }) => ({ id, name, char, bot })), resume });
+      peer.send({
+        t: 'race',
+        track: this.race.arena ? this.race.arena.id : this.race.track.def.id,
+        laps: this.race.laps,
+        entrants: this.race.racers.map(({ id, name, char, bot }) => ({ id, name, char, bot })),
+        resume,
+        speed: this.race.speedClass,
+        mirror: this.race.track.mirrored,
+        mode: this.race.mode,
+      });
     }
     return true;
   }
@@ -117,14 +127,27 @@ export class Room {
         break;
       case 'settings': {
         if (id !== this.host || !m.settings) return;
-        const cup = m.settings.cup === undefined ? !!this.settings.cup : !!m.settings.cup;
+        const mode: RaceMode =
+          m.settings.mode && ['race', 'cup', 'trial', 'battle'].includes(m.settings.mode)
+            ? m.settings.mode
+            : m.settings.cup
+              ? 'cup'
+              : !m.settings.fill && this.settings.mode === 'trial'
+                ? 'trial'
+                : 'race';
+        const cup = m.settings.cup === undefined ? mode === 'cup' : !!m.settings.cup;
+        const speed: SpeedClass = m.settings.speed && SPEED_CLASSES.includes(m.settings.speed) ? m.settings.speed : this.settings.speed ?? 'crispy';
+        const mirror = m.settings.mirror === undefined ? !!this.settings.mirror : !!m.settings.mirror;
+        const isBattle = mode === 'battle';
         this.settings = {
-          track: trackById(String(m.settings.track)).id,
+          track: isBattle ? arenaById(String(m.settings.track)).id : trackById(String(m.settings.track)).id,
           laps: Math.max(1, Math.min(5, Math.round(Number(m.settings.laps)) || 3)),
-          fill: !!m.settings.fill,
-          // Older pages don't send a level; keep the current one.
+          fill: isBattle ? true : !!m.settings.fill,
           cpu: CPU_LEVELS.includes(m.settings.cpu) ? m.settings.cpu : this.settings.cpu,
           cup,
+          ...(m.settings.speed !== undefined || this.settings.speed !== undefined ? { speed } : {}),
+          ...(m.settings.mirror !== undefined || this.settings.mirror !== undefined ? { mirror } : {}),
+          ...(m.settings.mode !== undefined || this.settings.mode !== undefined ? { mode } : {}),
         };
         if (!cup && !this.race) this.cup = null;
         this.broadcastRoom();
@@ -167,6 +190,7 @@ export class Room {
 
   /** Which track the next race runs on: the cup's next round, or a draw from everyone's votes. */
   private pickTrack(): string {
+    if (this.settings.mode === 'battle') return ARENAS[0].id;
     if (this.settings.cup) {
       if (!this.cup || this.cup.round >= this.cup.tracks.length) {
         // A new cup starts on the host's track, then visits the others in a shuffled order.
@@ -208,10 +232,17 @@ export class Room {
     }
     // Players start at the back; CPUs fill the front of the grid.
     entrants.sort((a, b) => Number(a.bot ? 0 : 1) - Number(b.bot ? 0 : 1));
+    const speed: SpeedClass = this.settings.speed ?? 'crispy';
+    const mirror = !!this.settings.mirror && this.settings.mode !== 'battle';
+    const mode: RaceMode = this.settings.mode ?? (this.settings.cup ? 'cup' : this.settings.fill ? 'race' : 'trial');
     this.seed = (this.seed * 1103515245 + 12345 + Date.now()) >>> 0;
-    this.race = new Race(track, this.settings.laps, entrants, this.seed, (e) => this.broadcast({ t: 'ev', e }, true), this.settings.cpu);
+    this.race = new Race(track, this.settings.laps, entrants, this.seed, (e) => this.broadcast({ t: 'ev', e }, true), this.settings.cpu, {
+      speed,
+      mirror,
+      mode,
+    });
     this.ticks = 0;
-    this.broadcast({ t: 'race', track, laps: this.settings.laps, entrants }, true);
+    this.broadcast({ t: 'race', track, laps: this.settings.laps, entrants, speed, mirror, mode }, true);
     this.broadcastRoom();
   }
 

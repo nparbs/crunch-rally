@@ -2,7 +2,7 @@
 // Karts find themselves on it with `locate`, which gives distance along the lap and the
 // sideways offset from the middle. Everything here is plain data so the server can use it.
 
-import type { TrackDef, EdgeKind, SurfaceKind, ZoneDef } from './tracks';
+import type { TrackDef, EdgeKind, SurfaceKind, ZoneDef, ControlPoint } from './tracks';
 
 export const SAMPLE = 2; // meters between samples
 
@@ -19,6 +19,7 @@ export interface Locate {
 
 export class Track {
   readonly def: TrackDef;
+  readonly mirrored: boolean;
   readonly n: number;
   readonly length: number;
   // Per-sample arrays.
@@ -34,9 +35,18 @@ export class Track {
   readonly surface: SurfaceKind[]; // per sample, from def.zones
   readonly zone: (ZoneDef | null)[];
 
-  constructor(def: TrackDef) {
-    this.def = def;
-    const pts = def.points;
+  constructor(def: TrackDef, mirror = false) {
+    this.mirrored = mirror;
+    const activeDef: TrackDef = mirror
+      ? {
+          ...def,
+          points: def.points.map(([x, z, y, w, e, b]): ControlPoint => [x, -z, y, w, e, b]),
+          pads: def.pads.map((p) => ({ ...p, lat: -p.lat })),
+          hazards: def.hazards?.map((h) => ({ ...h, lat: -h.lat })),
+        }
+      : def;
+    this.def = activeDef;
+    const pts = activeDef.points;
     const m = pts.length;
     // Dense Catmull-Rom (centripetal-ish via uniform with many steps), then resample by length.
     const dense: { x: number; y: number; z: number; w: number; k: number }[] = [];
@@ -78,7 +88,7 @@ export class Track {
     for (let i = 0; i < n; i++) {
       const f = i / n;
       let z: ZoneDef | null = null;
-      for (const zd of def.zones ?? []) {
+      for (const zd of activeDef.zones ?? []) {
         if (zd.from <= zd.to ? f >= zd.from && f < zd.to : f >= zd.from || f < zd.to) z = zd;
       }
       this.zone.push(z);
@@ -96,7 +106,7 @@ export class Track {
       this.w[i] = a.w + (b.w - a.w) * f;
       this.s[i] = target;
       const cp = pts[a.k];
-      this.edge.push(cp[4] ?? def.edge);
+      this.edge.push(cp[4] ?? activeDef.edge);
       this.bridge.push(!!cp[5]);
     }
     for (let i = 0; i < n; i++) {
@@ -208,8 +218,9 @@ function projT(px: number, pz: number, ax: number, az: number, bx: number, bz: n
 export const SHOULDER: Record<EdgeKind, number> = { wall: 1.2, grass: 11, kill: 2.5 };
 
 const cache = new Map<string, Track>();
-export function getTrack(def: TrackDef): Track {
-  let t = cache.get(def.id);
-  if (!t) cache.set(def.id, (t = new Track(def)));
+export function getTrack(def: TrackDef, mirror = false): Track {
+  const key = mirror ? def.id + ':m' : def.id;
+  let t = cache.get(key);
+  if (!t) cache.set(key, (t = new Track(def, mirror)));
   return t;
 }

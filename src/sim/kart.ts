@@ -4,12 +4,17 @@
 import { charById } from './characters';
 import { approach, clamp, wrapAngle } from './math';
 import { SHOULDER, type Track } from './track';
-import type { SurfaceKind } from './tracks';
+import type { ArenaDef, SurfaceKind } from './tracks';
+
+export type SpeedClass = 'mild' | 'crispy' | 'extra';
+export const SPEED_CLASSES: SpeedClass[] = ['mild', 'crispy', 'extra'];
+export const SPEED_CLASS_MUL: Record<SpeedClass, number> = { mild: 0.88, crispy: 1.0, extra: 1.16 };
 
 export interface Input {
   throttle: number; // -1 brake/reverse .. 1 gas
   steer: number; // -1 left .. 1 right
   drift: boolean; // held
+  boostTap?: boolean; // edge-triggered CTR drift-boost chain tap
 }
 
 export const NO_INPUT: Input = { throttle: 0, steer: 0, drift: false };
@@ -36,9 +41,13 @@ export interface SurfacePhysics {
   driftCharge: number; // multiplier on drift charge
 }
 
+export const FIRE_MUL = [1, 1.3, 1.38, 1.48] as const;
+
 export const SURFACES: Record<SurfaceKind, SurfacePhysics> = {
   road: { grip: Infinity, maxSlip: 0, accel: 1, brake: 1, coast: 1, spinDrag: 1, scrub: 0, driftCharge: 1 },
   ice: { grip: 2.2, maxSlip: 0.75, accel: 0.7, brake: 0.45, coast: 0.4, spinDrag: 0.5, scrub: 4, driftCharge: 1.25 },
+  belt: { grip: Infinity, maxSlip: 0, accel: 1.05, brake: 1, coast: 0.9, spinDrag: 1, scrub: 0, driftCharge: 1.15 },
+  griddle: { grip: 5.5, maxSlip: 0.35, accel: 1.12, brake: 0.85, coast: 0.8, spinDrag: 0.85, scrub: 1.5, driftCharge: 1.35 },
 };
 
 export interface Kart {
@@ -85,6 +94,13 @@ export interface Kart {
   finishTime: number;
   t: number; // own clock, for wobble
   mul: number; // top-speed multiplier (CPU skill and catch-up)
+  speedMul: number; // speed class multiplier (mild / crispy / extra)
+  fireLevel: 0 | 1 | 2 | 3; // 0 none, 1 Flame, 2 Super Flame, 3 Hyper Flame (blue fire)
+  driftChain: number; // 0..3 CTR chain boosts fired in the current drift
+  sprinkles: number; // 0..10 Crunch Sprinkles held
+  trickT: number; // midair trick flip animation timer
+  toppings: number; // remaining toppings in Topping Battle mode
+  kos: number; // knockouts in Topping Battle mode
   // Not in snapshots: only meaningful for karts stepped here (your own, and CPUs on the server).
   slip: number; // how far the nose leads the direction of travel (radians); 0 off ice
   surface: SurfaceKind; // what the kart was driving on last step
@@ -92,6 +108,7 @@ export interface Kart {
 
 export type KartEvent =
   | { k: 'mt'; tier: number } // drift boost fired
+  | { k: 'chain'; tier: number; chain: number; perfect: boolean; fire: number } // CTR chain boost
   | { k: 'tier'; tier: number } // sparks changed color
   | { k: 'hop' }
   | { k: 'land' }
@@ -100,8 +117,10 @@ export type KartEvent =
   | { k: 'fall' }
   | { k: 'respawn' }
   | { k: 'pad' }
+  | { k: 'superpad' }
   | { k: 'draft' } // slipstream boost fired
   | { k: 'ramp' }
+  | { k: 'stall' }
   | { k: 'lap'; lap: number };
 
 export function newKart(id: string, char: string): Kart {
@@ -111,6 +130,7 @@ export function newKart(id: string, char: string): Kart {
     spinT: 0, invulnT: 0, shieldT: 0, slowT: 0, slickT: 0, blindT: 0, sugarT: 0, fireT: 0,
     grapT: 0, grapX: 0, grapZ: 0, rampAir: false, trick: false, fallT: 0, safeS: 0, wrongT: 0, draftT: 0,
     lap: 0, mask: 15, s: 0, lat: 0, finished: false, finishTime: 0, t: 0, mul: 1,
+    speedMul: 1, fireLevel: 0, driftChain: 0, sprinkles: 0, trickT: 0, toppings: 0, kos: 0,
     slip: 0, surface: 'road',
   };
 }
@@ -145,64 +165,68 @@ export function placeOnGrid(k: Kart, track: Track, slot: number): void {
   k.safeS = s;
 }
 
-const TIMERS = ['boostT', 'spinT', 'invulnT', 'shieldT', 'slowT', 'slickT', 'blindT', 'sugarT', 'fireT'] as const;
+/** Place a kart in a Battle Arena spawn slot. */
+export function placeInArena(k: Kart, arena: ArenaDef, slot: number): void {
+  const sp = arena.spawns[slot % arena.spawns.length];
+  Object.assign(k, {
+    x: sp[0], y: 0, z: sp[1], h: sp[2], speed: 0, vy: 0, air: false,
+    lap: 1, mask: 15, finished: false, toppings: 3, kos: 0,
+  });
+}
+
+const TIMERS = ['boostT', 'spinT', 'invulnT', 'shieldT', 'slowT', 'slickT', 'blindT', 'sugarT', 'fireT', 'trickT'] as const;
 
 /** Count down effect timers. The server does only this for players' karts, whose movement comes from their page. */
 export function tickTimers(k: Kart, dt: number): void {
   k.t += dt;
   for (const key of TIMERS) if (k[key] > 0) k[key] = Math.max(0, k[key] - dt);
+  if (k.boostT <= 0) k.fireLevel = 0;
 }
 
-/** One physics step. Returns what happened, for sounds and effects. */
-export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: PadRuntime[]): KartEvent[] {
-  const ev: KartEvent[] = [];
-  const st = statsFor(k.char);
-  tickTimers(k, dt);
-
-  // Being fished out after a fall: sink, then put back on the road.
-  if (k.fallT > 0) {
-    k.fallT -= dt;
-    k.y -= 6 * dt;
-    k.speed = 0;
-    if (k.fallT <= 0) {
-      respawn(k, track);
-      ev.push({ k: 'respawn' });
-    }
-    return ev;
+/** Grant or stack CTR-style boost reserve + fire tier. */
+export function grantBoost(k: Kart, dur: number, level: 1 | 2 | 3, stack = true): void {
+  if (stack && k.boostT > 0) {
+    k.boostT = Math.min(6.0, k.boostT + dur * 0.72);
+    k.fireLevel = Math.max(k.fireLevel, level) as 0 | 1 | 2 | 3;
+  } else {
+    k.boostT = Math.max(k.boostT, dur);
+    k.fireLevel = Math.max(k.fireLevel, level) as 0 | 1 | 2 | 3;
   }
+  k.boostMul = Math.max(k.boostMul, FIRE_MUL[k.fireLevel]);
+  if (k.boostT <= dur + 0.01 && k.fireLevel === level) k.boostMul = FIRE_MUL[k.fireLevel];
+}
 
-  const finished = k.finished;
+/** Shared acceleration, turning, hop, drift, CTR chain-tap, and slip integration. */
+function stepMotion(k: Kart, inp: Input, dt: number, offroad: boolean, surf: SurfacePhysics, ev: KartEvent[]): void {
+  const st = statsFor(k.char);
   const spinning = k.spinT > 0;
   let throttle = spinning ? 0 : inp.throttle;
   let steer = spinning ? 0 : clamp(inp.steer, -1, 1);
-  if (finished) throttle = Math.min(throttle, 0.5);
+  if (k.finished) throttle = Math.min(throttle, 0.5);
   if (k.slickT > 0) steer = clamp(steer + Math.sin(k.t * 7) * 0.7, -1, 1);
 
-  const loc = track.locate(k.x, k.z, k.si, k.y);
-  k.si = loc.i;
-  const offroad = Math.abs(loc.lat) > loc.half + 0.6 && !k.air;
-  k.surface = loc.surface;
-  const surf = SURFACES[loc.surface];
-
-  // Top speed for this moment.
-  let max = st.max * k.mul;
+  const sprinkleBonus = 1 + Math.min(10, k.sprinkles) * 0.008;
+  let max = st.max * k.mul * k.speedMul * sprinkleBonus;
   if (k.slowT > 0) max *= 0.68;
   if (k.fireT > 0) max *= 1.12;
   if (offroad && k.boostT <= 0) max *= 0.55;
-  if (k.boostT > 0) max = st.max * k.mul * k.boostMul;
+  if (k.boostT > 0) max = st.max * k.mul * k.speedMul * sprinkleBonus * k.boostMul;
 
-  // Gas, brake, coast.
   if (k.grapT > 0) {
     k.grapT -= dt;
     const want = Math.atan2(k.grapZ - k.z, k.grapX - k.x);
     k.h += clamp(wrapAngle(want - k.h), -6 * dt, 6 * dt);
-    k.speed = approach(k.speed, st.max * 1.6, 60 * dt);
+    k.speed = approach(k.speed, st.max * k.speedMul * 1.6, 60 * dt);
     if (k.grapT <= 0 || Math.hypot(k.grapX - k.x, k.grapZ - k.z) < 4) {
       k.grapT = 0;
-      k.boostT = Math.max(k.boostT, 1.2);
+      grantBoost(k, 1.2, 2);
     }
   } else if (k.boostT > 0) {
     k.speed = approach(k.speed, max, 45 * dt);
+    if (throttle < -0.5) {
+      k.boostT = 0;
+      k.fireLevel = 0;
+    }
   } else if (k.speed > max) {
     k.speed = approach(k.speed, max, (offroad ? 30 : 14) * dt);
   } else if (throttle > 0) {
@@ -216,11 +240,12 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
   }
   if (spinning) k.speed = approach(k.speed, 0, 22 * surf.spinDrag * dt);
 
-  // Hop and drift.
+  // Hop, tricks, and dual-mode drifting (MK release + CTR chain tap).
   const pressed = inp.drift && !k.driftHeld;
   k.driftHeld = inp.drift;
   if (pressed && k.rampAir && !k.trick && k.air) {
     k.trick = true;
+    k.trickT = 0.55;
     ev.push({ k: 'trick' });
   } else if (pressed && !k.air && !spinning) {
     k.vy = 4.2;
@@ -231,16 +256,24 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
     k.drift = Math.sign(steer);
     k.driftT = 0;
     k.tier = 0;
+    k.driftChain = 0;
   }
   if (k.drift !== 0) {
     const end = !inp.drift || k.speed < 7 || spinning || k.grapT > 0;
     if (end) {
       if (k.tier > 0 && !spinning) {
-        k.boostT = Math.max(k.boostT, DRIFT_BOOST[k.tier]);
-        k.boostMul = 1.3;
+        grantBoost(k, DRIFT_BOOST[k.tier], k.tier >= 3 ? 2 : 1, true);
         ev.push({ k: 'mt', tier: k.tier });
       }
       k.drift = 0;
+      k.driftT = 0;
+      k.tier = 0;
+      k.driftChain = 0;
+    } else if (inp.boostTap && k.tier >= 1 && k.driftChain < 3) {
+      const perfect = k.tier >= 2;
+      k.driftChain++;
+      grantBoost(k, perfect ? 1.35 : 0.8, k.driftChain >= 3 && perfect ? 2 : 1, true);
+      ev.push({ k: 'chain', tier: perfect ? 2 : 1, chain: k.driftChain, perfect, fire: k.fireLevel });
       k.driftT = 0;
       k.tier = 0;
     } else {
@@ -259,7 +292,7 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
   const spd = Math.abs(k.speed);
   let turn: number;
   if (k.drift !== 0) {
-    const factor = 0.95 + 0.55 * steer * k.drift; // steer into the drift to tighten it
+    const factor = 0.95 + 0.55 * steer * k.drift;
     turn = k.drift * st.turn * 0.95 * factor;
   } else {
     const sf = clamp(spd / 9, 0, 1) * (1 - 0.18 * clamp((spd - 20) / 10, 0, 1));
@@ -271,7 +304,7 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
   k.h = wrapAngle(k.h + dh);
   k.steerVis += (steer - k.steerVis) * Math.min(1, dt * 10);
 
-  // Slippery surfaces: the nose turns right away, the direction of travel follows late.
+  // Slippery surfaces: nose leads direction of travel.
   if (surf.grip < Infinity && k.grapT <= 0) {
     k.slip = clamp(k.slip + dh, -surf.maxSlip, surf.maxSlip);
     if (!k.air) {
@@ -279,11 +312,10 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
       if (k.boostT <= 0 && k.speed > 0) k.speed = Math.max(0, k.speed - Math.abs(Math.sin(k.slip)) * surf.scrub * dt);
     }
   } else if (k.slip !== 0) {
-    k.slip -= k.slip * Math.min(1, 10 * dt); // back on grippy road: the slide dies out quickly
+    k.slip -= k.slip * Math.min(1, 10 * dt);
     if (Math.abs(k.slip) < 0.002) k.slip = 0;
   }
 
-  // Move. Drifting slides the kart a little toward the outside of the turn.
   const fx = Math.cos(k.h), fz = Math.sin(k.h);
   if (k.slip !== 0) {
     k.x += Math.cos(k.h - k.slip) * k.speed * dt;
@@ -297,6 +329,57 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
     k.x += -fz * slide;
     k.z += fx * slide;
   }
+}
+
+function applyPadKind(k: Kart, kind: 'boost' | 'superboost' | 'ramp', ev: KartEvent[]): void {
+  if (kind === 'boost' && (k.boostT < 0.9 || k.fireLevel < 1)) {
+    grantBoost(k, 1.1, Math.max(1, k.fireLevel) as 1 | 2 | 3, k.boostT > 0);
+    ev.push({ k: 'pad' });
+  } else if (kind === 'superboost') {
+    grantBoost(k, 1.9, 3, true);
+    ev.push({ k: 'superpad' });
+  } else if (kind === 'ramp' && !k.air && k.speed > 8) {
+    k.vy = 8.5;
+    k.air = true;
+    k.rampAir = true;
+    k.trick = false;
+    grantBoost(k, 0.55, Math.max(1, k.fireLevel) as 1 | 2 | 3, k.boostT > 0);
+    ev.push({ k: 'ramp' });
+  }
+}
+
+/** One physics step on a racing track. Returns what happened, for sounds and effects. */
+export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: PadRuntime[]): KartEvent[] {
+  const ev: KartEvent[] = [];
+  tickTimers(k, dt);
+
+  if (k.fallT > 0) {
+    k.fallT -= dt;
+    k.y -= 6 * dt;
+    k.speed = 0;
+    k.boostT = 0;
+    k.fireLevel = 0;
+    if (k.fallT <= 0) {
+      respawn(k, track);
+      ev.push({ k: 'respawn' });
+    }
+    return ev;
+  }
+
+  const loc = track.locate(k.x, k.z, k.si, k.y);
+  k.si = loc.i;
+  const offroad = Math.abs(loc.lat) > loc.half + 0.6 && !k.air;
+  k.surface = loc.surface;
+  const surf = SURFACES[loc.surface];
+
+  stepMotion(k, inp, dt, offroad, surf, ev);
+
+  // Conveyor belt pushes karts along the track forward vector.
+  if (loc.surface === 'belt' && !k.air) {
+    const push = (loc.zone?.power ?? 9) * dt;
+    k.x += track.tx[loc.i] * push;
+    k.z += track.tz[loc.i] * push;
+  }
 
   // Road edges.
   const loc2 = track.locate(k.x, k.z, k.si, k.y);
@@ -307,13 +390,14 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
       k.fallT = 1.5;
       k.drift = 0;
       k.tier = 0;
+      k.boostT = 0;
+      k.fireLevel = 0;
       ev.push({ k: 'fall' });
       return ev;
     }
     if (loc2.edge !== 'kill') {
       const sign = Math.sign(loc2.lat);
       const over = Math.abs(loc2.lat) - edgeLimit;
-      // Push back inside along the road's sideways normal (right = (-tz, tx)).
       const nx = -track.tz[loc2.i], nz = track.tx[loc2.i];
       k.x -= nx * sign * (over + 0.05);
       k.z -= nz * sign * (over + 0.05);
@@ -321,7 +405,10 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
       const power = into * Math.abs(k.speed);
       k.speed *= 1 - 0.55 * into;
       k.slip *= 0.5;
-      // Nudge the nose back along the road so the kart scrapes instead of sticking.
+      if (power > 11) {
+        k.boostT = 0;
+        k.fireLevel = 0;
+      }
       const along = Math.cos(wrapAngle(k.h - track.heading(loc2.i))) >= 0 ? track.heading(loc2.i) : track.heading(loc2.i) + Math.PI;
       k.h = wrapAngle(k.h + wrapAngle(along - k.h) * 0.35);
       if (power > 4) ev.push({ k: 'wall', power });
@@ -337,10 +424,7 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
       k.air = false;
       k.vy = 0;
       if (k.rampAir) {
-        if (k.trick) {
-          k.boostT = Math.max(k.boostT, 0.9);
-          k.boostMul = 1.3;
-        }
+        if (k.trick) grantBoost(k, 1.0, Math.max(1, k.fireLevel) as 1 | 2 | 3, true);
         k.rampAir = false;
         k.trick = false;
         ev.push({ k: 'land' });
@@ -355,23 +439,12 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
     k.y = loc2.y;
   }
 
-  // Boost pads and ramps.
+  // Boost pads, super turbo pads, and ramps.
   for (const p of pads) {
     let ds = loc2.s - p.s;
     if (ds < 0) ds += track.length;
     if (ds > 3.5 || Math.abs(loc2.lat - p.lat) > p.w / 2) continue;
-    if (p.kind === 'boost' && k.boostT < 0.9) {
-      k.boostT = 1.1;
-      k.boostMul = 1.35;
-      ev.push({ k: 'pad' });
-    } else if (p.kind === 'ramp' && !k.air && k.speed > 8) {
-      k.vy = 8.5;
-      k.air = true;
-      k.rampAir = true;
-      k.trick = false;
-      k.boostT = Math.max(k.boostT, 0.5);
-      ev.push({ k: 'ramp' });
-    }
+    applyPadKind(k, p.kind, ev);
   }
 
   if (!k.air && Math.abs(loc2.lat) <= loc2.half) k.safeS = loc2.s;
@@ -379,6 +452,73 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
   k.wrongT = dir < -0.3 && k.speed > 3 ? k.wrongT + dt : 0;
   const lapEv = updateProgress(k, loc2.s, loc2.lat, track);
   if (lapEv) ev.push(lapEv);
+  return ev;
+}
+
+/** One physics step inside a Topping Battle arena. */
+export function stepArenaKart(k: Kart, inp: Input, arena: ArenaDef, dt: number): KartEvent[] {
+  const ev: KartEvent[] = [];
+  tickTimers(k, dt);
+  k.surface = 'road';
+  stepMotion(k, inp, dt, false, SURFACES.road, ev);
+
+  // Circular arena outer bumper wall.
+  const lim = arena.radius - 1.2;
+  const dist = Math.hypot(k.x, k.z);
+  if (dist > lim) {
+    const nx = k.x / dist, nz = k.z / dist;
+    k.x = nx * lim;
+    k.z = nz * lim;
+    const fx = Math.cos(k.h), fz = Math.sin(k.h);
+    const vn = fx * nx + fz * nz;
+    if (vn > 0) {
+      const power = vn * Math.abs(k.speed);
+      k.speed *= 1 - 0.5 * vn;
+      // Gently deflect along the wall tangent.
+      const tx = -nz, tz = nx;
+      const sign = fx * tx + fz * tz >= 0 ? 1 : -1;
+      const tang = Math.atan2(tz * sign, tx * sign);
+      k.h = wrapAngle(k.h + wrapAngle(tang - k.h) * 0.4);
+      if (power > 4) ev.push({ k: 'wall', power });
+    }
+  }
+
+  // Obstacle pillars.
+  for (const pil of arena.pillars) {
+    const dx = k.x - pil.x, dz = k.z - pil.z;
+    const d = Math.hypot(dx, dz);
+    const minD = pil.r + 1.1;
+    if (d < minD) {
+      const nx = d > 1e-4 ? dx / d : 1, nz = d > 1e-4 ? dz / d : 0;
+      k.x = pil.x + nx * minD;
+      k.z = pil.z + nz * minD;
+      k.speed *= 0.72;
+      ev.push({ k: 'wall', power: 7 });
+    }
+  }
+
+  // Height & arena ramps/pads.
+  if (k.air) {
+    k.vy -= GRAVITY * dt;
+    k.y += k.vy * dt;
+    if (k.y <= 0) {
+      k.y = 0;
+      k.air = false;
+      k.vy = 0;
+      if (k.rampAir) {
+        if (k.trick) grantBoost(k, 1.0, Math.max(1, k.fireLevel) as 1 | 2 | 3, true);
+        k.rampAir = false;
+        k.trick = false;
+        ev.push({ k: 'land' });
+      }
+    }
+  } else {
+    k.y = 0;
+  }
+
+  for (const p of arena.pads) {
+    if (Math.hypot(k.x - p.x, k.z - p.z) < p.w * 0.65) applyPadKind(k, p.kind, ev);
+  }
   return ev;
 }
 
@@ -480,12 +620,14 @@ export function applyHit(k: Kart, kind: HitKind): 'hit' | 'blocked' | 'immune' {
   k.drift = 0;
   k.driftT = 0;
   k.tier = 0;
+  k.driftChain = 0;
   switch (kind) {
     case 'spin':
       k.spinT = 1.1;
       k.invulnT = 1.7; // a moment to recover after the spin
       k.speed *= 0.35;
       k.boostT = 0;
+      k.fireLevel = 0;
       k.grapT = 0;
       break;
     case 'pop':
@@ -495,6 +637,7 @@ export function applyHit(k: Kart, kind: HitKind): 'hit' | 'blocked' | 'immune' {
       k.vy = 7;
       k.air = true;
       k.boostT = 0;
+      k.fireLevel = 0;
       k.grapT = 0;
       break;
     case 'slow':
@@ -511,24 +654,24 @@ export function applyHit(k: Kart, kind: HitKind): 'hit' | 'blocked' | 'immune' {
   return 'hit';
 }
 
-export type BuffKind = 'espresso' | 'gum' | 'sugarRush' | 'ghostPepper' | 'grapple' | 'start';
+export type BuffKind = 'espresso' | 'gum' | 'sugarRush' | 'ghostPepper' | 'grapple' | 'start' | 'campfire' | 'sushiRoll' | 'espressoCrispy';
 
 export function applyBuff(k: Kart, kind: BuffKind, x = 0, z = 0): void {
   switch (kind) {
     case 'espresso':
-      k.boostT = Math.max(k.boostT, 1.5);
-      k.boostMul = 1.38;
+      grantBoost(k, 1.5, 2);
+      break;
+    case 'espressoCrispy':
+      grantBoost(k, 1.9, 3, true);
       break;
     case 'start':
-      k.boostT = Math.max(k.boostT, 1.2);
-      k.boostMul = 1.3;
+      grantBoost(k, 1.25, 1, false);
       break;
     case 'gum':
       k.shieldT = 12;
       break;
     case 'sugarRush':
-      k.boostT = Math.max(k.boostT, 3);
-      k.boostMul = 1.32;
+      grantBoost(k, 3, 2, true);
       k.invulnT = Math.max(k.invulnT, 3);
       k.sugarT = 3;
       k.spinT = 0;
@@ -536,6 +679,15 @@ export function applyBuff(k: Kart, kind: BuffKind, x = 0, z = 0): void {
       break;
     case 'ghostPepper':
       k.fireT = 3.5;
+      break;
+    case 'campfire':
+      grantBoost(k, 2.2, 1, true);
+      k.fireT = Math.max(k.fireT, 2.8);
+      break;
+    case 'sushiRoll':
+      grantBoost(k, 2.2, 2, true);
+      k.shieldT = Math.max(k.shieldT, 4);
+      k.sugarT = Math.max(k.sugarT, 2.2);
       break;
     case 'grapple':
       k.grapT = 1.1;
@@ -549,7 +701,7 @@ export interface PadRuntime {
   s: number;
   lat: number;
   w: number;
-  kind: 'boost' | 'ramp';
+  kind: 'boost' | 'superboost' | 'ramp';
 }
 
 export function padsFor(track: Track): PadRuntime[] {

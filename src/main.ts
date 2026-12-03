@@ -16,9 +16,10 @@ import { mountSettings } from './ui/settings';
 import { World, TIER_COLORS } from './render/world';
 import { ABILITIES, CHARACTERS, charById } from './sim/characters';
 import { ITEMS, type ItemId } from './sim/items';
-import { HOLDABLE, type Result, type Resume } from './sim/race';
+import { DRIFT_TIERS, SPEED_CLASSES, type SpeedClass } from './sim/kart';
+import { BATTLE_DURATION, HOLDABLE, type RaceMode, type Result, type Resume } from './sim/race';
 import { CPU_LEVELS, type CpuLevel } from './sim/bot';
-import { TRACKS, trackById } from './sim/tracks';
+import { ARENAS, TRACKS, trackById, type TrackDef } from './sim/tracks';
 
 declare const __APP_VERSION__: string;
 
@@ -62,8 +63,8 @@ let titleError = '';
 let podiumOn = false; // the podium scene is showing instead of the race
 let podiumTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Which tune plays on which track. */
-const TUNE: Record<string, number> = { picnic: 0, freezer: 1, nacho: 2 };
+/** Which tune plays on which track or mode. */
+const TUNE: Record<string, number> = { picnic: 0, freezer: 1, nacho: 2, sushi: 4, diner: 5, battle: 6 };
 
 // Saved settings drive the sound levels and the camera effects.
 function applyPrefs(): void {
@@ -105,7 +106,34 @@ function netBanner(on: boolean): void {
   }
 }
 
-const ITEM_ICON: Record<ItemId, string> = { jawbreaker: '🔴', taffy: '🍬', butter: '🧈', espresso: '☕', gum: '🫧', sugarCrash: '🍭' };
+const ITEM_SVG: Record<ItemId, string> = {
+  jawbreaker: `<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="24" fill="#e8443a" stroke="#2a1a10" stroke-width="4"/><path d="M12 24Q32 14 52 24" fill="none" stroke="#ffd23f" stroke-width="5"/><path d="M10 35Q32 45 54 35" fill="none" stroke="#fff" stroke-width="5"/><circle cx="24" cy="22" r="4" fill="#fff" opacity=".6"/></svg>`,
+  taffy: `<svg viewBox="0 0 64 64"><g transform="rotate(-25 32 32)"><polygon points="6,22 18,32 6,42" fill="#ff7fb5" stroke="#2a1a10" stroke-width="3"/><polygon points="58,22 46,32 58,42" fill="#ff7fb5" stroke="#2a1a10" stroke-width="3"/><rect x="15" y="21" width="34" height="22" rx="10" fill="#ff7fb5" stroke="#2a1a10" stroke-width="3.5"/><line x1="25" y1="22" x2="25" y2="42" stroke="#fff" stroke-width="4"/><line x1="39" y1="22" x2="39" y2="42" stroke="#fff" stroke-width="4"/></g></svg>`,
+  butter: `<svg viewBox="0 0 64 64"><ellipse cx="32" cy="42" rx="26" ry="12" fill="#3a7bd5" stroke="#2a1a10" stroke-width="3.5"/><rect x="18" y="20" width="28" height="20" rx="4" fill="#ffd84a" stroke="#2a1a10" stroke-width="3.5"/><rect x="20" y="22" width="24" height="6" rx="2" fill="#ffee9a"/></svg>`,
+  espresso: `<svg viewBox="0 0 64 64"><ellipse cx="32" cy="48" rx="22" ry="7" fill="#fff" stroke="#2a1a10" stroke-width="3.5"/><path d="M16 24h28l-4 22H20z" fill="#fff" stroke="#2a1a10" stroke-width="3.5"/><ellipse cx="30" cy="24" rx="14" ry="4" fill="#4e2715" stroke="#2a1a10" stroke-width="3"/><path d="M44 27c7 0 7 12-2 12" fill="none" stroke="#2a1a10" stroke-width="4"/></svg>`,
+  gum: `<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="24" fill="#ff8fc7" fill-opacity=".65" stroke="#2a1a10" stroke-width="3.5"/><circle cx="23" cy="22" r="6" fill="#fff" opacity=".8"/></svg>`,
+  sugarCrash: `<svg viewBox="0 0 64 64"><line x1="32" y1="36" x2="32" y2="58" stroke="#fff" stroke-width="5" stroke-linecap="round"/><circle cx="32" cy="24" r="18" fill="#ff5fa8" stroke="#2a1a10" stroke-width="3.5"/><path d="M32 24a6 6 0 0 1 6 6 10 10 0 0 1-10 10 14 14 0 0 1-14-14" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/></svg>`,
+};
+const ITEM_ICON: Record<ItemId, string> = ITEM_SVG;
+
+function trackMiniSvg(t: TrackDef): string {
+  const pts = t.points;
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const [x, z] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+  const sc = 36 / Math.max(1, x1 - x0, z1 - z0);
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  const d = pts.map(([x, z], i) => `${i ? 'L' : 'M'}${(23 + (x - cx) * sc).toFixed(1)},${(17 + (z - cz) * sc).toFixed(1)}`).join(' ') + ' Z';
+  return `<svg class="mini" viewBox="0 0 46 34"><path d="${d}" fill="none" stroke="#2a1a10" stroke-width="5.5" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="#fff6e3" stroke-width="2.5" stroke-linejoin="round"/></svg>`;
+}
+
+function trackBadge(t: TrackDef): string {
+  const z = t.zones?.[0]?.kind;
+  if (z === 'ice') return 'Ice Rink';
+  if (z === 'belt') return 'Conveyor';
+  if (z === 'griddle') return 'Hot Griddle';
+  if (t.points.some((p) => p[5])) return 'Bridge';
+  return 'Park Loop';
+}
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const ordinal = (n: number) => n + (['th', 'st', 'nd', 'rd'][(n % 100 >> 3) ^ 1 && n % 10] || 'th');
@@ -113,8 +141,12 @@ const fmtShort = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 6
 const fmtTime = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
 
 document.body.classList.toggle('touchui', isTouch());
-addEventListener('pointerdown', () => sfx.unlock(), { once: false });
-addEventListener('keydown', () => sfx.unlock());
+const unlockAudio = () => {
+  sfx.unlock();
+  if (screen !== 'race' && !podiumOn) sfx.music(true, 'title');
+};
+addEventListener('pointerdown', unlockAudio, { once: false });
+addEventListener('keydown', unlockAudio);
 
 // ---- Title screen ---------------------------------------------------------------------------
 
@@ -127,13 +159,15 @@ function showTitle(): void {
   document.body.classList.remove('racing');
   world.showPreview(profile.char);
   sfx.stopEngine();
+  sfx.musicTempo(1);
+  sfx.music(true, 'title');
   const code = new URLSearchParams(location.search).get('room') ?? '';
   ui.innerHTML = `
     <div class="screen title">
       <div class="title-left">
         <h1 class="logo">CRUNCH RALLY<small>snack-mascot kart racing</small></h1>
         <div class="panel">
-          <p class="label">Pick your racer</p>
+          <p class="label">Pick your racer (${CHARACTERS.length} mascots)</p>
           <div class="chars">${CHARACTERS.map((c) => `<button class="char${c.id === profile.char ? ' on' : ''}" data-c="${c.id}"><span class="dot" style="background:${hex(c.color)}"></span>${esc(c.name)}</button>`).join('')}</div>
         </div>
         <div class="panel who"></div>
@@ -143,11 +177,16 @@ function showTitle(): void {
           <p class="label">Your name</p>
           <input class="field" id="name" maxlength="14" placeholder="Racer" value="${esc(profile.name)}" autocomplete="off" />
         </div>
-        <button class="btn go" id="solo">Race the CPUs</button>
-        <button class="btn" id="create">Create a room</button>
+        <div class="mode-grid">
+          <button class="btn gp" id="gp">🏆 Grand Prix</button>
+          <button class="btn go" id="solo">🏁 Single Race</button>
+          <button class="btn" id="tt">⏱ Time Trial</button>
+          <button class="btn battle" id="battle">🍒 Topping Battle</button>
+        </div>
+        <button class="btn" id="create">🌐 Create Online Room</button>
         <div class="row"><input class="field code-in grow" id="code" maxlength="4" placeholder="CODE" value="${esc(code.toUpperCase())}" /><button class="btn alt" id="join">Join</button></div>
         <div class="err">${esc(titleError)}</div>
-        <div class="panel keys">${isTouch() ? 'Drag on the left to steer. Hold <b>GAS</b> to drive (hold it as GO! lands for a rocket start). Slide onto <b>DRIFT</b> while turning, let go for a boost. Hold <b>ITEM</b> to trail a Butter Pat or Jawbreaker behind you as a shield.' : '<kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> or <kbd>WASD</kbd> drive · <kbd>Space</kbd> hop / drift (hold while turning, let go to boost) · <kbd>E</kbd> item (hold to trail it behind you as a shield; let go with <kbd>↓</kbd> held to throw it backward) · <kbd>Q</kbd> ability · <kbd>1</kbd>-<kbd>8</kbd> emotes · gamepads work too'}</div>
+        <div class="panel keys">${isTouch() ? 'Drag on the left to steer. Hold <b>GAS</b> to drive (rev into the green zone on countdown!). Hold <b>DRIFT</b> while turning; tap <b>TURBO!</b> when sparks glow to chain boosts, or release for a mini-turbo.' : '<kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> / <kbd>WASD</kbd> drive · <kbd>Space</kbd> hop & drift · <kbd>Shift</kbd> / <kbd>F</kbd> CTR chain boost while drifting · <kbd>E</kbd> item (hold to shield) · <kbd>Q</kbd> ability · <kbd>B</kbd> rear view'}</div>
         <div class="foot"><a href="#" id="settings">Settings</a> · v${__APP_VERSION__} · <a href="https://github.com/nparbs/crunch-rally" target="_blank" rel="noopener">source</a></div>
       </div>
     </div>`;
@@ -159,8 +198,9 @@ function showTitle(): void {
       store.set('char', profile.char);
       ui.querySelectorAll('.char').forEach((x) => x.classList.toggle('on', x === b));
       world.showPreview(profile.char);
+      world.celebratePreview();
       renderWho();
-      sfx.play('click');
+      sfx.play('rev', { vol: 0.8 });
     };
   }
   const nameIn = ui.querySelector<HTMLInputElement>('#name')!;
@@ -169,7 +209,17 @@ function showTitle(): void {
     store.set('name', profile.name);
   };
   const name = () => profile.name.trim() || 'Racer';
-  ui.querySelector<HTMLButtonElement>('#solo')!.onclick = () => connect(new LocalLink(name(), profile.char));
+  const startLocal = (preset: Partial<RoomSettings>) => {
+    store.set('trial', preset.mode === 'trial' ? '1' : '0');
+    const l = new LocalLink(name(), profile.char);
+    connect(l);
+    l.send({ t: 'settings', settings: { track: TRACKS[0].id, laps: 3, fill: true, cpu: 'normal', ...preset } });
+    l.flush();
+  };
+  ui.querySelector<HTMLButtonElement>('#gp')!.onclick = () => startLocal({ cup: true, mode: 'cup', fill: true });
+  ui.querySelector<HTMLButtonElement>('#solo')!.onclick = () => startLocal({ cup: false, mode: 'race', fill: true });
+  ui.querySelector<HTMLButtonElement>('#tt')!.onclick = () => startLocal({ ...TRIAL_SETTINGS, mode: 'trial' });
+  ui.querySelector<HTMLButtonElement>('#battle')!.onclick = () => startLocal({ track: ARENAS[0].id, mode: 'battle', cup: false, fill: true });
   ui.querySelector<HTMLButtonElement>('#create')!.onclick = () => connect(new WsLink(hello(name(), profile.char)));
   const codeIn = ui.querySelector<HTMLInputElement>('#code')!;
   const join = () => {
@@ -259,7 +309,7 @@ function onMessage(m: ServerMsg): void {
       break;
     }
     case 'race':
-      startRace(m.track, m.laps, m.entrants, m.resume);
+      startRace(m.track, m.laps, m.entrants, m.resume, { speed: m.speed, mirror: m.mirror, mode: m.mode });
       break;
     case 'snap':
       rc?.snapshot(m.s);
@@ -278,43 +328,77 @@ function onMessage(m: ServerMsg): void {
 function showLobby(): void {
   if (!room || !link) return;
   screen = 'lobby';
-  document.body.classList.remove('racing');
+  document.body.classList.remove('racing', 'drifting');
   if (!world.hasPreview) world.showPreview(myChar());
+  sfx.musicTempo(1);
+  sfx.music(true, 'title');
   const solo = link.local;
   const host = room.host === room.you;
   const s = room.settings;
   const inRace = room.phase === 'race';
+  const mode: RaceMode = s.mode ?? (s.cup ? 'cup' : solo && !s.fill ? 'trial' : 'race');
   const cup = room.cup;
-  const cupOn = !!s.cup;
+  const cupOn = mode === 'cup';
+  const battleOn = mode === 'battle';
+  const trialOn = mode === 'trial' || (solo && !s.fill && !battleOn);
+  const speedClass: SpeedClass = s.speed ?? 'crispy';
+  const mirrorOn = !!s.mirror && !battleOn;
   const midCup = cupOn && !!cup && cup.round > 0 && cup.round < cup.tracks.length;
   const myVote = room.players.find((p) => p.id === room!.you)?.vote ?? '';
   const votesFor = (id: string) => room!.players.filter((p) => p.vote === id && p.id !== room!.host).length;
-  const trialOn = solo && !s.fill; // time trial: alone on the track, racing the saved ghost
-  const canVote = !host && !cupOn;
-  const trackLabel = trialOn ? 'Track (your best time and medal)' : cupOn
-    ? midCup ? `Snack Cup: race ${cup!.round + 1} of ${cup!.tracks.length} is ${esc(trackById(cup!.tracks[cup!.round]).name)}` : `Snack Cup: one race on every track, starting here${host ? '' : ' (the host picks)'}`
-    : host ? (solo || room.players.length < 2 ? 'Track' : 'Track (your pick goes in a hat with everyone\'s votes)') : 'Track (tap to vote; one pick is drawn from the hat)';
+  const canVote = !host && !cupOn && !battleOn;
+  const trackLabel = battleOn
+    ? 'Battle Arena (last racer with toppings standing wins!)'
+    : trialOn
+      ? 'Track (your best time and medal)'
+      : cupOn
+        ? midCup
+          ? `Grand Prix: race ${cup!.round + 1} of ${cup!.tracks.length} is ${esc(trackById(cup!.tracks[cup!.round]).name)}`
+          : `Grand Prix: 5-track Snack Cup starting here${host ? '' : ' (the host picks)'}`
+        : host
+          ? solo || room.players.length < 2
+            ? 'Track'
+            : 'Track (your pick goes in a hat with everyone\'s votes)'
+          : 'Track (tap to vote; one pick is drawn from the hat)';
   const share = `${location.origin}${location.pathname}?room=${room.code}`;
+  const cards = battleOn
+    ? ARENAS.map((a) => `<button class="track on" data-t="${a.id}" disabled><div class="track-head"><b>🍒 ${esc(a.name)}</b></div><span class="badge">Arena · 90s</span><span>${esc(a.blurb)}</span></button>`).join('')
+    : TRACKS.map((t) => `<button class="track${t.id === s.track ? ' on' : ''}${t.id === myVote ? ' voted' : ''}" data-t="${t.id}" ${host || canVote ? '' : 'disabled'}>
+        <div class="track-head"><b>${esc(t.name)}${votesFor(t.id) ? `<i class="votes">${'★'.repeat(votesFor(t.id))}</i>` : ''}</b>${trackMiniSvg(t)}</div>
+        <span class="badge">${trackBadge(t)}</span>
+        <span>${esc(t.blurb)}</span>${trialOn ? recLine(t.id) : ''}</button>`).join('');
+
   ui.innerHTML = `
     <div class="screen lobby">
       <div class="panel">
         <div class="lobby-top">
-          ${solo ? '<h2 class="logo" style="font-size:34px">SOLO RACE</h2>' : `<div><p class="label">Room code</p><div class="code">${room.code}</div></div>
+          ${solo ? '<h2 class="logo" style="font-size:34px">ARCADE LOBBY</h2>' : `<div><p class="label">Room code</p><div class="code">${room.code}</div></div>
           <button class="btn alt" id="copy">Copy invite link</button>`}
         </div>
         ${solo ? '' : `<ul class="players">${room.players.map((p) => playerRow(p)).join('')}</ul>`}
         <p class="label">${trackLabel}</p>
-        <div class="tracks${trialOn ? ' tt' : ''}">${TRACKS.map((t) => `<button class="track${t.id === s.track ? ' on' : ''}${t.id === myVote ? ' voted' : ''}" data-t="${t.id}" ${host || canVote ? '' : 'disabled'}><b>${esc(t.name)}${votesFor(t.id) ? `<i class="votes">${'★'.repeat(votesFor(t.id))}</i>` : ''}</b><span>${esc(t.blurb)}</span>${trialOn ? recLine(t.id) : ''}</button>`).join('')}</div>
-        <div class="setting">Mode <button class="pill${cupOn || trialOn ? '' : ' on'}" data-cup="0" ${host ? '' : 'disabled'}>Single race</button><button class="pill${cupOn ? ' on' : ''}" data-cup="1" ${host ? '' : 'disabled'}>Snack Cup</button>${solo ? `<button class="pill${trialOn ? ' on' : ''}" id="trial">Time trial</button>` : ''}</div>
-        ${trialOn ? `<div class="setting">${TRIAL_LAPS} laps, alone on the track. Ghost <button class="pill${store.get('ghost') === '0' ? '' : ' on'}" id="ghost">${store.get('ghost') === '0' ? 'Off' : 'On'}</button></div>` : `<div class="setting">Laps ${[1, 2, 3, 4, 5].map((n) => `<button class="pill${n === s.laps ? ' on' : ''}" data-l="${n}" ${host ? '' : 'disabled'}>${n}</button>`).join('')}
-          ${solo ? '' : `<span style="margin-left:12px">CPU racers</span> <button class="pill${s.fill ? ' on' : ''}" id="fill" ${host ? '' : 'disabled'}>${s.fill ? 'On' : 'Off'}</button>`}
-        </div>`}
+        <div class="tracks${trialOn ? ' tt' : ''}">${cards}</div>
+        <div class="setting">Mode
+          <button class="pill${mode === 'race' ? ' on' : ''}" data-mode="race" ${host ? '' : 'disabled'}>Single race</button>
+          <button class="pill${mode === 'cup' ? ' on' : ''}" data-mode="cup" ${host ? '' : 'disabled'}>Grand Prix</button>
+          ${solo ? `<button class="pill${mode === 'trial' ? ' on' : ''}" data-mode="trial">Time trial</button>` : ''}
+          <button class="pill${mode === 'battle' ? ' on' : ''}" data-mode="battle" ${host ? '' : 'disabled'}>Topping Battle</button>
+        </div>
+        <div class="setting">Speed Class
+          ${SPEED_CLASSES.map((sp) => `<button class="pill${sp === speedClass ? ' on' : ''}" data-sp="${sp}" ${host ? '' : 'disabled'}>${sp === 'extra' ? 'Extra Crispy' : sp[0].toUpperCase() + sp.slice(1)}</button>`).join('')}
+          ${battleOn ? '' : `<span style="margin-left:10px">Mirror</span> <button class="pill${mirrorOn ? ' on' : ''}" id="mirror" ${host ? '' : 'disabled'}>${mirrorOn ? 'On' : 'Off'}</button>`}
+        </div>
+        ${trialOn || battleOn
+          ? `<div class="setting">${battleOn ? '90s showdown · 3 toppings each' : `${TRIAL_LAPS} laps, alone on the track. Ghost <button class="pill${store.get('ghost') === '0' ? '' : ' on'}" id="ghost">${store.get('ghost') === '0' ? 'Off' : 'On'}</button>`}</div>`
+          : `<div class="setting">Laps ${[1, 2, 3, 4, 5].map((n) => `<button class="pill${n === s.laps ? ' on' : ''}" data-l="${n}" ${host ? '' : 'disabled'}>${n}</button>`).join('')}
+            ${solo ? '' : `<span style="margin-left:12px">CPU racers</span> <button class="pill${s.fill ? ' on' : ''}" id="fill" ${host ? '' : 'disabled'}>${s.fill ? 'On' : 'Off'}</button>`}
+          </div>`}
         ${(solo && !trialOn) || (!solo && s.fill) ? `<div class="setting">CPUs ${CPU_LEVELS.map((c) => `<button class="pill${c === s.cpu ? ' on' : ''}" data-c="${c}" ${host ? '' : 'disabled'}>${c[0].toUpperCase() + c.slice(1)}</button>`).join('')}</div>` : ''}
         <div class="setting">Racer: <span style="font-family:var(--font);font-size:20px">${esc(charById(myChar()).name)}</span>
           <button class="pill" id="prev">◀</button><button class="pill" id="next">▶</button></div>
         <div class="lobby-actions">
           <button class="btn alt" id="leave">${solo ? 'Back' : 'Leave room'}</button>
-          ${host ? `<button class="btn go" id="start" ${inRace ? 'disabled' : ''}>${inRace ? 'Race in progress…' : midCup ? 'Next race' : cupOn ? 'Start cup' : trialOn ? 'Start time trial' : 'Start race'}</button>` : `<span style="font-weight:800;align-self:center">${inRace ? 'A race is on. You join the next one.' : 'Waiting for the host to start…'}</span>`}
+          ${host ? `<button class="btn go" id="start" ${inRace ? 'disabled' : ''}>${inRace ? 'Race in progress…' : battleOn ? 'Start battle' : midCup ? 'Next race' : cupOn ? 'Start Grand Prix' : trialOn ? 'Start time trial' : 'Start race'}</button>` : `<span style="font-weight:800;align-self:center">${inRace ? 'A race is on. You join the next one.' : 'Waiting for the host to start…'}</span>`}
         </div>
       </div>
     </div>`;
@@ -322,6 +406,7 @@ function showLobby(): void {
   ui.querySelectorAll<HTMLButtonElement>('.track').forEach(
     (b) =>
       (b.onclick = () => {
+        if (battleOn) return;
         if (host) send({ track: b.dataset.t! });
         else {
           link?.send({ t: 'vote', track: b.dataset.t === myVote ? '' : b.dataset.t! });
@@ -329,19 +414,19 @@ function showLobby(): void {
         }
       }),
   );
-  ui.querySelectorAll<HTMLButtonElement>('[data-cup]').forEach(
+  ui.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(
     (b) =>
       (b.onclick = () => {
-        store.set('trial', '0');
-        send({ cup: b.dataset.cup === '1', fill: solo ? true : s.fill });
+        const m = b.dataset.mode as RaceMode;
+        store.set('trial', m === 'trial' ? '1' : '0');
+        if (m === 'trial') send({ ...TRIAL_SETTINGS, mode: 'trial' });
+        else if (m === 'battle') send({ mode: 'battle', cup: false, fill: true, track: ARENAS[0].id });
+        else send({ mode: m, cup: m === 'cup', fill: solo ? true : s.fill, track: trackById(s.track).id });
       }),
   );
-  const trialBtn = ui.querySelector<HTMLButtonElement>('#trial');
-  if (trialBtn)
-    trialBtn.onclick = () => {
-      store.set('trial', '1');
-      send(TRIAL_SETTINGS);
-    };
+  ui.querySelectorAll<HTMLButtonElement>('[data-sp]').forEach((b) => (b.onclick = () => send({ speed: b.dataset.sp as SpeedClass })));
+  const mirrorBtn = ui.querySelector<HTMLButtonElement>('#mirror');
+  if (mirrorBtn) mirrorBtn.onclick = () => send({ mirror: !mirrorOn });
   const ghostBtn = ui.querySelector<HTMLButtonElement>('#ghost');
   if (ghostBtn)
     ghostBtn.onclick = () => {
@@ -359,6 +444,8 @@ function showLobby(): void {
     store.set('char', c);
     link?.send({ t: 'char', char: c });
     world.showPreview(c);
+    world.celebratePreview();
+    sfx.play('rev', { vol: 0.7 });
   };
   ui.querySelector<HTMLButtonElement>('#prev')!.onclick = () => cycle(-1);
   ui.querySelector<HTMLButtonElement>('#next')!.onclick = () => cycle(1);
@@ -396,14 +483,17 @@ function playerRow(p: PlayerInfo): string {
 // ---- Race -------------------------------------------------------------------------------------
 
 let hud: {
-  place: HTMLElement; lap: HTMLElement; time: HTMLElement; slot: HTMLElement; meter: HTMLElement; center: HTMLElement;
+  root: HTMLElement; place: HTMLElement; lap: HTMLElement; time: HTMLElement; slot: HTMLElement; meter: HTMLElement; center: HTMLElement;
   wrong: HTMLElement; feed: HTMLElement; map: HTMLCanvasElement; blind: HTMLElement; abBtn: HTMLElement | null;
   tbest: HTMLElement; hint: HTMLElement;
+  sprinkles: HTMLElement; turboSpd: HTMLElement; turboFire: HTMLElement; turboArc: HTMLElement; turboRes: HTMLElement; turboTip: HTMLElement;
+  revGauge: HTMLElement; revFill: HTMLElement; incoming: HTMLElement; battleBar: HTMLElement;
 } | null = null;
 let centerT = 0;
 let lastCount = 99;
 let finalLapShown = false;
 let lastPlace = -1;
+let lastWarnT = 0;
 
 /** A time trial in progress: the run being recorded, the ghost to race and the lap splits. */
 let trial: { track: string; rec: GhostRecorder; ghost: Ghost | null; splits: number[]; prev: { x: number; z: number } | null } | null = null;
@@ -411,7 +501,13 @@ let hintT = 0;
 let hintId: HintId | null = null;
 let steerHold = 0;
 
-function startRace(track: string, laps: number, entrants: { id: string; name: string; char: string; bot: boolean }[], resume?: Resume): void {
+function startRace(
+  track: string,
+  laps: number,
+  entrants: { id: string; name: string; char: string; bot: boolean }[],
+  resume?: Resume,
+  opts: { speed?: SpeedClass; mirror?: boolean; mode?: RaceMode } = {},
+): void {
   if (!room || !link) return;
   screen = 'race';
   paused = false;
@@ -420,28 +516,43 @@ function startRace(track: string, laps: number, entrants: { id: string; name: st
   lastCount = resume && resume.time >= 0 ? 0 : 99;
   finalLapShown = !!resume && resume.kart.lap >= laps;
   lastPlace = -1;
+  lastWarnT = 0;
   hintT = 0;
   hintId = null;
   steerHold = 0;
   trial = null;
+  const mode: RaceMode = opts.mode ?? room.settings.mode ?? (room.settings.cup ? 'cup' : link.local && !room.settings.fill ? 'trial' : 'race');
+  const speed = opts.speed ?? room.settings.speed ?? 'crispy';
+  const mirror = opts.mirror ?? !!room.settings.mirror;
   document.body.classList.add('racing');
+  document.body.classList.remove('drifting');
   document.body.classList.toggle('touchui', isTouch());
-  rc = new RaceClient(track, laps, entrants, room.you, (m) => link?.send(m), onRaceEvent, resume);
+  rc = new RaceClient(track, laps, entrants, room.you, (m) => link?.send(m), onRaceEvent, resume, { speed, mirror, mode });
   world.setupRace(rc);
-  if (link.local && !room.settings.fill && !resume) {
+  if (mode === 'trial' && !resume) {
     const ghost = store.get('ghost') === '0' ? null : records.ghost(track);
     trial = { track, rec: new GhostRecorder(track, myChar()), ghost, splits: [], prev: null };
     world.setGhost(ghost?.char ?? null);
   }
   const ab = ABILITIES[charById(myChar()).ability];
   ui.innerHTML = `
-    <div class="hud${trial ? ' trial' : ''}">
+    <div class="hud${trial ? ' trial' : ''}${mode === 'battle' ? ' battle' : ''}">
       <div class="blind"></div>
       <div class="lap"></div><div class="time"></div><div class="tbest"></div><div class="hint"></div>
+      <div class="battle-bar"></div>
       <canvas class="map" width="260" height="260"></canvas>
       <div class="place"></div>
+      <div class="sprinkles">✦ 0/10</div>
       <div class="meter"><div class="mbar"><i></i></div><div class="mname">★ ${esc(ab.name)}${isTouch() ? '' : ' [Q]'}</div></div>
       <div class="slot"></div>
+      <div class="turbo-hud">
+        <div class="turbo-top"><div class="turbo-spd">0<small>KM/H</small></div><div class="turbo-fire"></div></div>
+        <div class="turbo-arc"><i></i><div class="sweet"></div></div>
+        <div class="turbo-res"><i></i></div>
+        <div class="turbo-tip"></div>
+      </div>
+      <div class="rev-gauge"><div class="rev-lbl">HOLD GAS FOR GREEN ZONE!</div><div class="rev-bar"><div class="rev-sweet"></div><div class="rev-red"></div><div class="rev-fill"></div></div></div>
+      <div class="incoming">⚠ INCOMING!</div>
       <div class="center"></div><div class="wrong"></div><div class="feed"></div>
     </div>
     <div class="touch"></div>
@@ -449,32 +560,74 @@ function startRace(track: string, laps: number, entrants: { id: string; name: st
   const q = <T extends HTMLElement>(s: string) => ui.querySelector<T>(s)!;
   mountTouch(q('.touch'));
   hud = {
+    root: q('.hud'),
     place: q('.place'), lap: q('.lap'), time: q('.time'), slot: q('.slot'), meter: q('.meter'), center: q('.center'),
     wrong: q('.wrong'), feed: q('.feed'), map: q<HTMLCanvasElement>('.map'), blind: q('.blind'), abBtn: ui.querySelector('.tb-ability'),
     tbest: q('.tbest'), hint: q('.hint'),
+    sprinkles: q('.sprinkles'),
+    turboSpd: q('.turbo-spd'), turboFire: q('.turbo-fire'), turboArc: q('.turbo-arc i'), turboRes: q('.turbo-res i'), turboTip: q('.turbo-tip'),
+    revGauge: q('.rev-gauge'), revFill: q('.rev-fill'), incoming: q('.incoming'), battleBar: q('.battle-bar'),
   };
   if (trial) {
     const r = records.get(track), m = records.medal(track);
-    hud.tbest.textContent = `${r ? `${m ? MEDAL_ICON[m] + ' ' : ''}BEST ${fmtTime(r.best)}` : 'FIRST TRY'}${trial.ghost ? ' · GHOST' : ''}`;
+    hud.tbest.innerHTML = `${r ? `${m ? MEDAL_ICON[m] + ' ' : ''}BEST ${fmtTime(r.best)}` : 'FIRST TRY'}${trial.ghost ? ' · GHOST' : ''} <span class="gdelta"></span>`;
   }
   q('#pause').onclick = togglePause;
   drawMapBase();
   sfx.musicTempo(finalLapShown && laps > 1 ? 1.18 : 1);
-  sfx.music(true, TUNE[track] ?? 0);
+  sfx.music(true, mode === 'battle' ? TUNE.battle : TUNE[track] ?? 0);
 }
 
 function onRaceEvent(e: ClientEvent, mine: boolean): void {
   if (!rc) return;
-  const play = (n: SfxName, vol = 1) => sfx.play(n, { vol });
+  const play = (n: SfxName, vol = 1, opts?: { pitch?: number }) => sfx.play(n, { vol, ...opts });
   const near = (x: number, z: number) => Math.max(0, 1 - Math.hypot(x - rc!.me.x, z - rc!.me.z) / 60);
   switch (e.k) {
     case 'mt':
       if (mine) {
         hideHint('boost');
         hints.take('boost');
+        if (rc.clock < 0.25 && rc.started) center('ROCKET START!', true);
       }
       play('miniturbo', 0.6 + e.tier * 0.2);
       if (mine) world.burst(rc.me.x, rc.me.y, rc.me.z, [TIER_COLORS[e.tier]], 10, 5, 0.4);
+      break;
+    case 'chain':
+      if (mine) {
+        play(e.perfect ? 'perfectBoost' : 'miniturbo', 0.85);
+        if (e.fire >= 3) play('hyperFlame');
+        center(e.perfect ? `PERFECT ×${e.chain}!` : `BOOST ×${e.chain}!`, true);
+        world.burst(rc.me.x, rc.me.y, rc.me.z, [e.fire >= 3 ? 0x3bf0ff : TIER_COLORS[e.tier]], 12, 6, 0.45);
+      }
+      break;
+    case 'stall':
+      if (mine) {
+        play('stall');
+        center('STALL!', true);
+        world.addShake(0.4);
+      }
+      break;
+    case 'superpad':
+      play('hyperFlame');
+      if (mine) center('HYPER FLAME!', true);
+      break;
+    case 'sprinkle':
+      if (e.id === rc.myId) {
+        play(e.crispy ? 'extraCrispy' : 'sprinkle', 1, { pitch: 0.95 + e.count * 0.05 });
+        if (e.crispy) center('EXTRA CRISPY!', true);
+      }
+      break;
+    case 'spill':
+      world.burst(e.x, e.y, e.z, [0xffd23f, 0xff8fc7, 0x3bd1ff], e.n * 4, 7, 0.45);
+      break;
+    case 'ko':
+      play('ko', e.id === rc.myId || e.by === rc.myId ? 1 : 0.45);
+      if (e.id === rc.myId) {
+        center(e.toppingsLeft > 0 ? `${e.toppingsLeft} TOPPING${e.toppingsLeft === 1 ? '' : 'S'} LEFT!` : 'KNOCKED OUT!', true);
+      } else if (e.by === rc.myId) {
+        const who = rc.entrant(e.id);
+        feed(`KO! Hit ${esc(who?.name ?? '?')}${e.toppingsLeft <= 0 ? ' (ELIMINATED!)' : ''}`);
+      }
       break;
     case 'tier':
       if (e.tier > 0) {
@@ -724,23 +877,29 @@ function showTable(): void {
   ui.querySelector('.podium-cap')?.remove();
   const you = room.you;
   const host = room.host === you;
-  const cup = room.settings.cup ? room.cup : null;
+  const battle = room.settings.mode === 'battle';
+  const cup = !battle && room.settings.cup ? room.cup : null;
   const cupOver = !!cup && cup.round >= cup.tracks.length;
   const dot = (char: string) => `<span class="dot" style="background:${hex(charById(char).color)}"></span>`;
   const raceRows = results
     .map((r) => {
       const pts = cup?.table.find((x) => x.id === r.id)?.last;
-      return `<tr class="${r.id === you ? 'me' : ''}"><td>${ordinal(r.place)}</td><td>${dot(r.char)}${esc(r.name)}${r.bot ? ' <small>(CPU)</small>' : ''}</td><td class="t">${r.time !== null ? fmtTime(r.time) : '—'}</td>${cup ? `<td class="t">+${pts ?? 0}</td>` : ''}</tr>`;
+      const right = battle
+        ? `${r.toppings ? '🍒'.repeat(r.toppings) : 'OUT'} · ${r.kos ?? 0} KO`
+        : r.time !== null
+          ? fmtTime(r.time)
+          : '—';
+      return `<tr class="${r.id === you ? 'me' : ''}"><td>${ordinal(r.place)}</td><td>${dot(r.char)}${esc(r.name)}${r.bot ? ' <small>(CPU)</small>' : ''}</td><td class="t">${right}</td>${cup ? `<td class="t">+${pts ?? 0}</td>` : ''}</tr>`;
     })
     .join('');
   const cupRows = cup
     ? cup.table.map((r, i) => `<tr class="${r.id === you ? 'me' : ''}"><td>${ordinal(i + 1)}</td><td>${dot(r.char)}${esc(r.name)}</td><td class="t">${r.pts} pts</td></tr>`).join('')
     : '';
   const next = cup && !cupOver ? trackById(cup.tracks[cup.round]).name : '';
-  const again = cup ? (cupOver ? 'New cup' : `Next: ${esc(next)}`) : 'Race again';
+  const again = battle ? 'Battle again' : cup ? (cupOver ? 'New cup' : `Next: ${esc(next)}`) : 'Race again';
   const el = document.createElement('div');
   el.className = 'overlay res';
-  el.innerHTML = `<div class="panel${cup ? ' wide' : ''}"><h2>${cup ? (cupOver ? 'Snack Cup: final standings' : `Snack Cup: race ${cup.round} of ${cup.tracks.length}`) : 'Results'}</h2>
+  el.innerHTML = `<div class="panel${cup ? ' wide' : ''}"><h2>${battle ? 'Topping Battle: Results' : cup ? (cupOver ? 'Snack Cup: final standings' : `Snack Cup: race ${cup.round} of ${cup.tracks.length}`) : 'Results'}</h2>
     <div class="res-wrap">
       <table class="results">${raceRows}</table>
       ${cup ? `<table class="results cup">${cupRows}</table>` : ''}
@@ -813,6 +972,28 @@ let mapBase: HTMLCanvasElement | null = null;
 let mapXf = { cx: 0, cz: 0, k: 1 };
 function drawMapBase(): void {
   if (!rc || !hud) return;
+  mapBase = document.createElement('canvas');
+  mapBase.width = mapBase.height = 260;
+  const g = mapBase.getContext('2d')!;
+  if (rc.arena) {
+    const rad = rc.arena.radius;
+    mapXf = { cx: 0, cz: 0, k: 108 / rad };
+    g.beginPath();
+    g.arc(130, 130, 108, 0, Math.PI * 2);
+    g.fillStyle = 'rgba(255, 246, 227, .85)';
+    g.fill();
+    g.lineWidth = 8;
+    g.strokeStyle = 'rgba(42, 26, 16, .85)';
+    g.stroke();
+    g.fillStyle = '#3b82f6';
+    for (const pil of rc.arena.pillars) {
+      const [px, py] = mapPt(pil.x, pil.z);
+      g.beginPath();
+      g.arc(px, py, pil.r * mapXf.k, 0, Math.PI * 2);
+      g.fill();
+    }
+    return;
+  }
   const t = rc.track;
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (let i = 0; i < t.n; i++) {
@@ -820,9 +1001,6 @@ function drawMapBase(): void {
     z0 = Math.min(z0, t.z[i]); z1 = Math.max(z1, t.z[i]);
   }
   mapXf = { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, k: 220 / Math.max(x1 - x0, z1 - z0) };
-  mapBase = document.createElement('canvas');
-  mapBase.width = mapBase.height = 260;
-  const g = mapBase.getContext('2d')!;
   const P = (i: number) => mapPt(t.x[i], t.z[i]);
   for (const [w, c] of [[16, 'rgba(42,26,16,.85)'], [9, '#fff6e3']] as const) {
     g.lineWidth = w;
@@ -840,6 +1018,7 @@ function drawMapBase(): void {
   g.fillRect(sx - 6, sy - 6, 12, 12);
 }
 function mapPt(x: number, z: number): [number, number] {
+  if (rc?.arena) return [130 + x * mapXf.k, 130 + z * mapXf.k];
   // Rotate so the start straight points up the map.
   const t = rc!.track;
   const a = -Math.PI / 2 - t.heading(0);
@@ -870,21 +1049,86 @@ function updateHud(dt: number): void {
   if (!rc || !hud) return;
   const k = rc.me;
   const n = rc.entrants.length;
-  const place = k.finished && rc.finishPlace ? rc.finishPlace : rc.place + 1;
-  const ord = ordinal(place);
-  if (place !== lastPlace) {
-    // A blip and a bump of the number when I gain or lose a place.
-    if (lastPlace > 0 && rc.clock > 2 && !k.finished) {
-      sfx.play(place < lastPlace ? 'overtake' : 'losePlace', { vol: 0.7 });
-      hud.place.classList.remove('up', 'down');
-      void hud.place.offsetWidth;
-      hud.place.classList.add(place < lastPlace ? 'up' : 'down');
+  const battle = rc.mode === 'battle';
+  document.body.classList.toggle('drifting', k.drift !== 0 && !k.finished);
+  if (!battle) {
+    const place = k.finished && rc.finishPlace ? rc.finishPlace : rc.place + 1;
+    const ord = ordinal(place);
+    if (place !== lastPlace) {
+      if (lastPlace > 0 && rc.clock > 2 && !k.finished) {
+        sfx.play(place < lastPlace ? 'overtake' : 'losePlace', { vol: 0.7 });
+        hud.place.classList.remove('up', 'down');
+        void hud.place.offsetWidth;
+        hud.place.classList.add(place < lastPlace ? 'up' : 'down');
+      }
+      lastPlace = place;
+      hud.place.innerHTML = `${place}<sup>${ord.slice(-2)}</sup><span style="font-size:.35em">/${n}</span>`;
     }
-    lastPlace = place;
-    hud.place.innerHTML = `${place}<sup>${ord.slice(-2)}</sup><span style="font-size:.35em">/${n}</span>`;
+    hud.lap.textContent = `LAP ${Math.max(1, Math.min(rc.laps, k.lap))}/${rc.laps}`;
+    hud.time.textContent = fmtTime(Math.max(0, k.finished && k.finishTime ? k.finishTime : rc.clock));
+  } else {
+    const rem = Math.max(0, BATTLE_DURATION - Math.max(0, rc.clock));
+    hud.time.textContent = fmtShort(Math.ceil(rem));
+    const alive = rc.allKarts().filter((x) => x.toppings > 0).length;
+    hud.battleBar.innerHTML = `<span>${k.toppings > 0 ? '🍒'.repeat(k.toppings) : 'ELIMINATED'}</span><span>KO ${k.kos}</span><span>Alive ${alive}/${n}</span>`;
   }
-  hud.lap.textContent = `LAP ${Math.max(1, Math.min(rc.laps, k.lap))}/${rc.laps}`;
-  hud.time.textContent = fmtTime(Math.max(0, k.finished && k.finishTime ? k.finishTime : rc.clock));
+
+  // Crunch Sprinkles counter.
+  const sp = Math.min(10, k.sprinkles);
+  hud.sprinkles.classList.toggle('max', sp >= 10);
+  hud.sprinkles.innerHTML = sp >= 10 ? '✦ 10 <small>EXTRA CRISPY!</small>' : `✦ ${sp}/10`;
+
+  // CTR Turbo + Speedometer HUD.
+  const kmh = Math.round(Math.abs(k.speed) * 4.5);
+  hud.turboSpd.innerHTML = `${kmh}<small>KM/H</small>`;
+  const fl = k.boostT > 0 ? Math.max(1, k.fireLevel) : 0;
+  hud.turboFire.className = `turbo-fire${fl ? ' f' + fl : ''}`;
+  hud.turboFire.textContent = fl === 3 ? 'HYPER FLAME!' : fl === 2 ? 'SUPER' : fl === 1 ? 'FLAME' : '';
+  const pct = k.drift !== 0 ? Math.min(100, Math.round((k.driftT / DRIFT_TIERS[3]) * 100)) : 0;
+  hud.turboArc.style.width = `${pct}%`;
+  hud.turboArc.className = k.tier >= 3 ? 't3' : k.tier === 2 ? 't2' : '';
+  const resPct = k.boostT > 0 ? Math.min(100, Math.round((k.boostT / 3.5) * 100)) : 0;
+  hud.turboRes.style.width = `${resPct}%`;
+  hud.turboRes.className = fl >= 3 ? 'f3' : '';
+  hud.turboTip.textContent =
+    k.drift !== 0 && k.tier >= 1 && k.driftChain < 3
+      ? isTouch() ? 'TAP TURBO!' : k.tier >= 2 ? 'PERFECT! TAP SHIFT/F!' : 'TAP SHIFT/F TO CHAIN'
+      : '';
+
+  // Countdown Rocket Start Rev Gauge.
+  const inCount = rc.clock < 0;
+  hud.revGauge.classList.toggle('on', inCount);
+  if (inCount) hud.revFill.style.width = `${Math.round(rc.rev * 100)}%`;
+
+  // Incoming homing missile alert.
+  const inc = rc.incoming;
+  hud.incoming.classList.toggle('on', !!inc);
+  if (inc && rc.clock - lastWarnT > (inc.dist < 22 ? 0.25 : 0.55)) {
+    lastWarnT = rc.clock;
+    sfx.play('warning', { vol: 0.7 });
+  }
+
+  // Live Ghost Delta in Time Trial.
+  if (trial?.ghost && rc.clock > 0 && !k.finished) {
+    const gEl = hud.tbest.querySelector<HTMLElement>('.gdelta');
+    const gp = ghostAt(trial.ghost, rc.clock);
+    if (gEl && gp) {
+      const gloc = rc.track.locate(gp.x, gp.z, -1, gp.y);
+      const myProg = (k.lap - 1) * rc.track.length + k.s;
+      const gLapsEst = Math.floor((rc.clock / Math.max(1, trial.ghost.time)) * rc.laps);
+      const gProg = Math.min(rc.laps * rc.track.length, gLapsEst * rc.track.length + gloc.s);
+      // Compare closest wrapped lap offset if near same lap.
+      let diffS = myProg - gProg;
+      if (Math.abs(diffS) > rc.track.length * 0.5) diffS -= Math.sign(diffS) * rc.track.length;
+      const diffSec = -diffS / 25;
+      if (Math.abs(diffSec) < 25) {
+        const ahead = diffSec <= 0;
+        gEl.className = `gdelta ${ahead ? 'ahead' : 'behind'}`;
+        gEl.textContent = `${ahead ? '' : '+'}${diffSec.toFixed(2)}s`;
+      }
+    }
+  }
+
   // Item slot with a roulette while rolling.
   if (rc.rollT > 0) {
     const ids = Object.keys(ITEMS) as ItemId[];
@@ -897,6 +1141,7 @@ function updateHud(dt: number): void {
     hud.slot.innerHTML = rc.item ? `${ITEM_ICON[rc.item]}${rc.count > 1 ? `<span class="count">×${rc.count}</span>` : ''}` : '';
   }
   hud.slot.classList.toggle('held', rc.trailing);
+  hud.slot.classList.toggle('crispy', sp >= 10 && !!rc.item);
   const full = rc.meter >= 1;
   if (full && !hud.meter.classList.contains('full')) sfx.play('abilityReady');
   hud.meter.classList.toggle('full', full);
@@ -912,12 +1157,12 @@ function updateHud(dt: number): void {
     }
   } else if (lastCount !== 0) {
     lastCount = 0;
-    center('GO!', true);
+    center(battle ? 'FIGHT!' : 'GO!', true);
     sfx.play('go');
   }
   centerT -= dt;
   if (centerT <= 0) hud.center.textContent = '';
-  hud.wrong.textContent = k.wrongT > 1 && !k.finished ? 'WRONG WAY!' : '';
+  hud.wrong.textContent = !battle && k.wrongT > 1 && !k.finished ? 'WRONG WAY!' : '';
   hud.blind.classList.toggle('on', k.blindT > 0);
   drawMap();
 }
@@ -956,7 +1201,7 @@ function frame(now: number): void {
     updateHud(dt);
     updateHints(dt, c.steer);
     const k = rc.me;
-    const loc = Math.abs(k.lat) > rc.track.w[Math.max(0, k.si)] / 2 + 0.6;
+    const loc = !rc.arena && Math.abs(k.lat) > rc.track.w[Math.max(0, k.si)] / 2 + 0.6;
     if (!results) {
       sfx.engine(Math.min(1, Math.abs(k.speed) / 34), rc.clock < 0 ? Math.max(0, c.throttle) : Math.abs(c.throttle), k.drift !== 0, k.boostT > 0, loc && !k.air);
       // Nearby rivals' engines, panned to the side they're on.
