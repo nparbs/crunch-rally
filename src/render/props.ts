@@ -234,16 +234,37 @@ export function buildScenery(track: Track): THREE.Group {
   return group;
 
   function buildGrandstands() {
-    // Trackside bleachers on the outside of the start straight with animated cheering mascot spectators.
+    // Trackside bleachers near the start straight, verified strictly clear of all road loops.
     const specGeo = new THREE.SphereGeometry(0.65, 8, 6);
     const specCols = [0xe8443a, 0xffd23f, 0x3bd1ff, 0x5cc24a, 0xff8fc7, 0xff7a1a, 0x9b59ff, 0xffffff];
-    const p = track.pointAt(28, 0);
-    const side = track.def.id === 'picnic' ? -1 : 1;
-    const lat = side * (track.w[track.indexAt(28)] / 2 + 16);
-    const gPos = track.pointAt(28, lat);
-    const yaw = Math.PI / 2 - p.h + (side < 0 ? Math.PI : 0);
-    circles.push([gPos.x, gPos.z, 20]);
-    shaded.at(gPos.x, gPos.z, yaw, 1, gPos.y);
+    const prefSide = track.def.id === 'picnic' ? -1 : 1;
+    const candidates: [number, number][] = [
+      [28, prefSide],
+      [28, -prefSide],
+      [18, prefSide],
+      [18, -prefSide],
+      [42, prefSide],
+      [42, -prefSide],
+    ];
+    let chosen: { x: number; y: number; z: number; yaw: number } | null = null;
+    for (const [sPos, side] of candidates) {
+      const idx = track.indexAt(sPos);
+      const lat = side * (track.w[idx] / 2 + 16.5);
+      const gPos = track.pointAt(sPos, lat);
+      // Check clear along the full 22m grandstand length.
+      const p = track.pointAt(sPos, 0);
+      const ok =
+        roadClear(gPos.x, gPos.z, 9) &&
+        roadClear(gPos.x + Math.cos(p.h) * 10, gPos.z + Math.sin(p.h) * 10, 8) &&
+        roadClear(gPos.x - Math.cos(p.h) * 10, gPos.z - Math.sin(p.h) * 10, 8);
+      if (ok) {
+        chosen = { x: gPos.x, y: gPos.y, z: gPos.z, yaw: Math.PI / 2 - p.h + (side < 0 ? Math.PI : 0) };
+        break;
+      }
+    }
+    if (!chosen) return;
+    circles.push([chosen.x, chosen.z, 20]);
+    shaded.at(chosen.x, chosen.z, chosen.yaw, 1, chosen.y - 0.35);
     shaded.add(box, 0x3b3f4c, [0, 1.5, 0], [0, 0, 0], [22, 3, 7]);
     shaded.add(box, 0x52586a, [0, 3.6, -1.8], [0, 0, 0], [22, 1.8, 4.5]);
     shaded.add(box, 0x676f86, [0, 5.4, -3.4], [0, 0, 0], [22, 1.8, 2.8]);
@@ -254,8 +275,8 @@ export function buildScenery(track: Track): THREE.Group {
         const col = specCols[Math.abs(Math.round(c * 3 + row)) % specCols.length];
         const m = new THREE.Mesh(specGeo, new THREE.MeshLambertMaterial({ color: col }));
         const localV = new THREE.Vector3(c, 3.6 + row * 1.8, 1.2 - row * 1.9);
-        localV.applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
-        m.position.set(gPos.x + localV.x, gPos.y + localV.y, gPos.z + localV.z);
+        localV.applyAxisAngle(new THREE.Vector3(0, 1, 0), chosen.yaw);
+        m.position.set(chosen.x + localV.x, chosen.y - 0.35 + localV.y, chosen.z + localV.z);
         group.add(m);
         ud.crowd.push({ obj: m, baseY: m.position.y, ph: c * 0.7 + row * 1.4 });
       }
@@ -581,7 +602,7 @@ export function buildScenery(track: Track): THREE.Group {
         mat('salsa', () => new THREE.MeshStandardMaterial({ color: th.kill, emissive: th.kill, emissiveIntensity: 0.55, flatShading: true, roughness: 0.4, side: THREE.DoubleSide })),
       );
       m.name = 'salsa';
-      m.position.y = -0.6;
+      m.position.y = -0.14;
       m.frustumCulled = false;
       m.receiveShadow = false;
       group.add(m);
@@ -773,7 +794,7 @@ export function buildScenery(track: Track): THREE.Group {
         mat('meltwater', () => new THREE.MeshStandardMaterial({ color: th.kill, emissive: th.kill, emissiveIntensity: 0.25, roughness: 0.15, side: THREE.DoubleSide })),
       );
       m.name = 'meltwater';
-      m.position.y = 0.02;
+      m.position.y = -0.14;
       m.frustumCulled = false;
       group.add(m);
     }
@@ -781,70 +802,126 @@ export function buildScenery(track: Track): THREE.Group {
 
   // =====================================================================================
   function buildSushi() {
-    ud.glow = mat('lanternGlow', () => new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, emissive: 0xff6b35, emissiveIntensity: 1.2 }));
-    // Giant sushi platters & nigiri in the infield.
-    const C = { x: 45, z: 58 };
-    circles.push([C.x, C.z, 26]);
-    shaded.at(C.x, C.z, 0.3);
-    shaded.add(box, 0x2a1b12, [0, 1, 0], [0, 0, 0], [34, 2, 24]);
-    // Salmon & tuna nigiri.
-    for (const [dx, dz, fishCol] of [[-9, -4, 0xff7a5c], [9, -4, 0xd9383a], [-9, 6, 0xffcc4d], [9, 6, 0xff7a5c]] as [number, number, number][]) {
-      shaded.at(C.x + dx, C.z + dz, R(-0.2, 0.2));
-      shaded.add(box, 0xfff8eb, [0, 3.8, 0], [0, 0, 0], [10, 3.6, 5.8]);
-      shaded.add(box, fishCol, [0, 6.2, 0], [0, 0, 0], [11.2, 1.5, 6.2]);
-      shaded.add(box, 0x1e382b, [0, 4.7, 0], [0, 0, 0], [2.4, 5.2, 6.5]);
-    }
-    // Giant soy sauce bottle tower.
-    shaded.at(-35, 60, 0);
-    circles.push([-35, 60, 14]);
-    shaded.add(cyl10, 0x26140c, [0, 8, 0], [0, 0, 0], [8, 16, 8]);
-    shaded.add(cyl10, 0xd8321c, [0, 18, 0], [0, 0, 0], [5.5, 4.5, 5.5]);
-    shaded.add(box, 0xfff3d6, [0, 8, 7.6], [0, 0, 0], [7, 8, 0.8]);
+    ud.glow = mat('lanternGlow', () => new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, emissive: 0xff6b35, emissiveIntensity: 1.25 }));
 
-    // Bamboo stalks & glowing paper lanterns around the perimeter.
-    const bambooCols = [0x3b8c3e, 0x52a849, 0x2e7332];
-    scatter(42, -160, 220, -110, 180, () => R(3, 5), (x, z) => {
-      const h = R(18, 36);
+    // Giant sushi platter in the clear east infield pocket (verified road-clear).
+    for (const [cx, cz] of [[148, 72], [15, -45]] as [number, number][]) {
+      if (!place(cx, cz, 22)) continue;
+      shaded.at(cx, cz, 0.28);
+      shaded.add(box, 0x2a1b12, [0, 1, 0], [0, 0, 0], [34, 2, 24]);
+      for (const [dx, dz, fishCol] of [[-9, -4, 0xff7a5c], [9, -4, 0xd9383a], [-9, 6, 0xffcc4d], [9, 6, 0xff7a5c]] as [number, number, number][]) {
+        shaded.at(cx + dx, cz + dz, R(-0.2, 0.2));
+        shaded.add(box, 0xfff8eb, [0, 3.8, 0], [0, 0, 0], [10, 3.6, 5.8]);
+        shaded.add(box, fishCol, [0, 6.2, 0], [0, 0, 0], [11.2, 1.5, 6.2]);
+        shaded.add(box, 0x1e382b, [0, 4.7, 0], [0, 0, 0], [2.4, 5.2, 6.5]);
+      }
+      break;
+    }
+
+    // Giant soy sauce bottle tower & teapot landmark in clear pockets.
+    for (const [sx, sz] of [[18, -42], [-25, 65], [140, -58]] as [number, number][]) {
+      if (!place(sx, sz, 14)) continue;
+      shaded.at(sx, sz, 0);
+      shaded.add(cyl10, 0x26140c, [0, 8, 0], [0, 0, 0], [8, 16, 8]);
+      shaded.add(cyl10, 0xd8321c, [0, 18, 0], [0, 0, 0], [5.5, 4.5, 5.5]);
+      shaded.add(box, 0xfff3d6, [0, 8, 7.6], [0, 0, 0], [7, 8, 0.8]);
+      break;
+    }
+
+    // Giant sake barrels & maki rolls around the perimeter.
+    scatter(14, -190, 290, -170, 220, 7, (x, z) => {
       shaded.at(x, z, R(0, 6));
-      shaded.add(cyl10, pick(bambooCols), [0, h / 2, 0], [0, 0, R(-0.04, 0.04)], [1.6, h, 1.6]);
-      shaded.add(ico0, 0x5cc24a, [0, h, 0], [0, 0, 0], [4, 2.2, 4]);
+      if (rnd() < 0.5) {
+        // Sake barrel.
+        shaded.add(cyl10, 0xe8d5b0, [0, 4.5, 0], [0, 0, 0], [4.2, 9, 4.2]);
+        shaded.add(cyl10, 0x9c2824, [0, 4.5, 0], [0, 0, 0], [4.35, 2.4, 4.35]);
+        shaded.add(cyl10, 0x422a18, [0, 1.4, 0], [0, 0, 0], [4.4, 0.7, 4.4]);
+        shaded.add(cyl10, 0x422a18, [0, 7.6, 0], [0, 0, 0], [4.4, 0.7, 4.4]);
+      } else {
+        // Giant salmon maki roll!
+        shaded.add(cyl10, 0x1e382b, [0, 3.8, 0], [0, 0, 0], [5.2, 7.6, 5.2]);
+        shaded.add(cyl10, 0xfff8eb, [0, 7.65, 0], [0, 0, 0], [4.6, 0.3, 4.6]);
+        shaded.add(cyl10, 0xff7a5c, [0, 7.82, 0], [0, 0, 0], [2.2, 0.3, 2.2]);
+        shaded.add(cyl10, 0x5cc24a, [1.5, 7.82, 0.6], [0, 0, 0], [1.0, 0.3, 1.0]);
+      }
     });
-    scatter(22, -150, 210, -100, 170, 5, (x, z) => {
-      shaded.at(x, z, 0);
-      shaded.add(cyl10, 0x2a1a10, [0, 7, 0], [0, 0, 0], [0.5, 14, 0.5]);
-      shaded.add(box, 0x2a1a10, [2, 13.8, 0], [0, 0, 0], [4.5, 0.5, 0.5]);
+
+    // Bamboo groves & glowing red paper lantern posts around the course.
+    const bambooCols = [0x3b8c3e, 0x52a849, 0x2e7332];
+    scatter(58, -210, 300, -180, 230, () => R(3, 5), (x, z) => {
+      const h = R(18, 38);
+      shaded.at(x, z, R(0, 6));
+      shaded.add(cyl10, pick(bambooCols), [0, h / 2, 0], [0, 0, R(-0.04, 0.04)], [1.5, h, 1.5]);
+      shaded.add(ico0, 0x5cc24a, [0, h, 0], [0, 0, 0], [4.2, 2.2, 4.2]);
+    });
+    scatter(28, -190, 280, -160, 220, 5, (x, z) => {
+      shaded.at(x, z, R(0, 6));
+      shaded.add(cyl10, 0x2a1a10, [0, 7, 0], [0, 0, 0], [0.55, 14, 0.55]);
+      shaded.add(box, 0x2a1a10, [2, 13.8, 0], [0, 0, 0], [4.5, 0.55, 0.55]);
       glowB.at(x, z, 0);
-      glowB.add(ico1, 0xff5a36, [4, 11.8, 0], [0, 0, 0], [2.1, 2.8, 2.1]);
+      glowB.add(ico1, 0xff5a36, [0, 12.2, 0], [0, 0, 0], [2.0, 2.7, 2.0]);
     });
+
+    // Twilight volcanic mountain horizon ring (Fuji-style silhouettes).
+    const peak = new THREE.ConeGeometry(1, 1, 7, 1);
+    peak.translate(0, 0.5, 0);
+    const mA = 0x2c1f3d, mB = 0x3c2952;
+    for (let k = 0; k < 20; k++) {
+      const a = (k / 20) * Math.PI * 2 + R(-0.08, 0.08);
+      const d = R(500, 620);
+      const rad = R(85, 165);
+      const ht = R(75, 165);
+      solid.at(55 + Math.cos(a) * d, 25 + Math.sin(a) * d, R(0, 6));
+      solid.add(peak, k % 2 ? mA : mB, [0, -6, 0], [0, 0, 0], [rad, ht, rad]);
+      if (ht > 125) {
+        solid.add(peak, 0xffe0d0, [0, ht * 0.72 - 6, 0], [0, 0, 0], [rad * 0.28, ht * 0.28, rad * 0.28]);
+      }
+    }
   }
 
   // =====================================================================================
   function buildDiner() {
-    ud.glow = mat('neonGlow', () => new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, emissive: 0xff3fd2, emissiveIntensity: 1.3 }));
-    // Retro Jukebox with animated neon equalizer bars in the infield!
-    const J = { x: 35, z: -72 };
-    circles.push([J.x, J.z, 26]);
-    shaded.at(J.x, J.z, -0.35);
-    shaded.add(box, 0x6e2b24, [0, 10, 0], [0, 0, 0], [20, 20, 11]);
-    shaded.add(cyl10, 0xd6453a, [0, 20, 0], [Math.PI / 2, 0, 0], [10, 11.2, 10]);
-    glowB.at(J.x, J.z, -0.35);
-    glowB.add(box, 0x3bf0ff, [-10.2, 11, 0], [0, 0, 0], [0.9, 18, 10]);
-    glowB.add(box, 0xff3fd2, [10.2, 11, 0], [0, 0, 0], [0.9, 18, 10]);
-    // Animated equalizer bars on front of jukebox.
-    const eqCols = [0x3bf0ff, 0xffd23f, 0xff3fd2, 0x4cd964, 0xff7a1a];
-    for (let i = 0; i < 5; i++) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(2.4, 8, 1.2), new THREE.MeshBasicMaterial({ color: eqCols[i] }));
-      const lv = new THREE.Vector3((i - 2) * 3.1, 10, 5.8).applyAxisAngle(new THREE.Vector3(0, 1, 0), -0.35);
-      bar.position.set(J.x + lv.x, lv.y, J.z + lv.z);
-      bar.rotation.y = -0.35;
-      bar.userData = { ph: i * 1.1 };
-      group.add(bar);
-      ud.eq.push(bar);
+    ud.glow = mat('neonGlow', () => new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, emissive: 0xff3fd2, emissiveIntensity: 1.35 }));
+
+    // Retro Jukebox with animated neon equalizer bars in a verified clear pocket!
+    for (const [jx, jz] of [[42, -62], [65, -72], [-45, -92]] as [number, number][]) {
+      if (!place(jx, jz, 20)) continue;
+      shaded.at(jx, jz, -0.35);
+      shaded.add(box, 0x6e2b24, [0, 10, 0], [0, 0, 0], [20, 20, 11]);
+      shaded.add(cyl10, 0xd6453a, [0, 20, 0], [Math.PI / 2, 0, 0], [10, 11.2, 10]);
+      glowB.at(jx, jz, -0.35);
+      glowB.add(box, 0x3bf0ff, [-10.2, 11, 0], [0, 0, 0], [0.9, 18, 10]);
+      glowB.add(box, 0xff3fd2, [10.2, 11, 0], [0, 0, 0], [0.9, 18, 10]);
+      const eqCols = [0x3bf0ff, 0xffd23f, 0xff3fd2, 0x4cd964, 0xff7a1a];
+      for (let i = 0; i < 5; i++) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(2.4, 8, 1.2), new THREE.MeshBasicMaterial({ color: eqCols[i] }));
+        const lv = new THREE.Vector3((i - 2) * 3.1, 10, 5.8).applyAxisAngle(new THREE.Vector3(0, 1, 0), -0.35);
+        bar.position.set(jx + lv.x, lv.y, jz + lv.z);
+        bar.rotation.y = -0.35;
+        bar.userData = { ph: i * 1.1 };
+        group.add(bar);
+        ud.eq.push(bar);
+      }
+      break;
     }
 
-    // Giant double cheeseburger & strawberry milkshakes!
-    for (const [bx, bz] of [[-48, -96], [85, -75]] as [number, number][]) {
-      if (!place(bx, bz, 16)) continue;
+    // Classic 1950s Chrome & Neon Diner Building landmark outside the track.
+    for (const [dx, dz, dyaw] of [[30, 52, Math.PI], [-165, -45, 1.1], [210, -10, -0.8]] as [number, number, number][]) {
+      if (!place(dx, dz, 24)) continue;
+      shaded.at(dx, dz, dyaw);
+      shaded.add(box, 0xc8d2e6, [0, 6.5, 0], [0, 0, 0], [34, 13, 16]);
+      shaded.add(box, 0xd83232, [0, 13.8, 0], [0, 0, 0], [36, 2.2, 18]);
+      shaded.add(box, 0x1b2442, [0, 7, 8.1], [0, 0, 0], [28, 6.2, 0.4]);
+      glowB.at(dx, dz, dyaw);
+      glowB.add(box, 0x3bf0ff, [0, 15.2, 9.1], [0, 0, 0], [35, 0.8, 0.8]);
+      glowB.add(box, 0xff3fd2, [0, 12.6, 9.1], [0, 0, 0], [35, 0.8, 0.8]);
+      glowB.add(box, 0xffd23f, [0, 19.5, 0], [0, 0, 0], [18, 4.5, 1.6]);
+      break;
+    }
+
+    // Giant double cheeseburgers in verified clear spots!
+    for (const [bx, bz] of [[-52, -96], [85, -75], [-165, -135]] as [number, number][]) {
+      if (!place(bx, bz, 15)) continue;
       shaded.at(bx, bz, R(0, 6));
       shaded.add(cyl10, 0xe0a85a, [0, 2, 0], [0, 0, 0], [10, 4, 10]);
       shaded.add(cyl10, 0x5c3018, [0, 5.2, 0], [0, 0, 0], [10.6, 2.4, 10.6]);
@@ -852,13 +929,14 @@ export function buildScenery(track: Track): THREE.Group {
       shaded.add(cyl10, 0x5cc24a, [0, 7.8, 0], [0, 0, 0], [11, 1.2, 11]);
       shaded.add(ico1, 0xe0a85a, [0, 10, 0], [0, 0, 0], [10, 4.5, 10]);
     }
-    scatter(26, -180, 220, -220, 60, 5, (x, z) => {
-      // Neon streetlamps + giant milkshakes.
-      if (rnd() < 0.55) {
+
+    // Neon streetlamps & giant strawberry milkshakes.
+    scatter(34, -210, 240, -240, 85, 5, (x, z) => {
+      if (rnd() < 0.6) {
         shaded.at(x, z, 0);
         shaded.add(cyl10, 0x454a66, [0, 7, 0], [0, 0, 0], [0.6, 14, 0.6]);
         glowB.at(x, z, 0);
-        glowB.add(box, pick([0x3bf0ff, 0xff3fd2, 0xffd23f]), [0, 14.5, 0], [0, R(0, 3), 0], [3.2, 1.1, 1.1]);
+        glowB.add(box, pick([0x3bf0ff, 0xff3fd2, 0xffd23f]), [0, 14.5, 0], [0, R(0, 3), 0], [3.6, 1.1, 1.1]);
       } else {
         shaded.at(x, z, R(0, 6));
         shaded.add(cyl10, 0xff8fc7, [0, 5.5, 0], [0, 0, 0], [3.5, 11, 2.4]);
@@ -866,6 +944,19 @@ export function buildScenery(track: Track): THREE.Group {
         shaded.add(cyl10, 0xe8443a, [0.8, 14.5, 0], [0, 0, -0.25], [0.35, 6, 0.35]);
       }
     });
+
+    // Distant midnight city skyline ring with glowing neon rooftop trim!
+    const SC = { x: 20, z: -75 };
+    for (let k = 0; k < 28; k++) {
+      const a = (k / 28) * Math.PI * 2 + R(-0.06, 0.06);
+      const d = R(460, 560);
+      const bw = R(32, 68), bh = R(55, 155), bd = R(30, 60);
+      const bx = SC.x + Math.cos(a) * d, bz = SC.z + Math.sin(a) * d;
+      solid.at(bx, bz, -a);
+      solid.add(box, k % 2 ? 0x161933 : 0x1e2144, [0, bh / 2 - 2, 0], [0, 0, 0], [bw, bh, bd]);
+      glowB.at(bx, bz, -a);
+      glowB.add(box, pick([0x3bf0ff, 0xff3fd2, 0xffd23f]), [0, bh - 4, 0], [0, 0, 0], [bw + 1, 2.6, bd + 1]);
+    }
   }
 }
 

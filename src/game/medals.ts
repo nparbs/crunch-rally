@@ -6,8 +6,8 @@
 //   silver = the median Normal CPU, rounded to the nearest second  (a tidy run)
 //   gold   = the median Hard CPU, rounded to the nearest second    (beats half the Hard CPUs)
 // Measured (easy max / normal median / hard median), seconds:
-//   picnic  91.2 / 81.4 / 77.6      nacho  106.6 / 87.9 / 83.9     freezer  109.5 / 93.7 / 91.5
-//   sushi   91.2 / 76.7 / 72.7      diner  101.4 / 86.5 / 83.5
+//   picnic  89.2 / 80.7 / 76.5      nacho  103.4 / 84.6 / 84.1     freezer  126.1 / 113.3 / 107.7
+//   sushi  107.3 / 90.4 / 86.4      diner  100.4 / 87.5 / 83.8
 // Re-run `scripts/medals.ts` after changing physics.
 
 export type Medal = 'bronze' | 'silver' | 'gold';
@@ -15,11 +15,11 @@ export const MEDALS: Medal[] = ['bronze', 'silver', 'gold'];
 export const TRIAL_LAPS = 3;
 
 export const MEDAL_TIMES: Record<string, Record<Medal, number>> = {
-  picnic: { bronze: 92, silver: 81, gold: 78 },
-  nacho: { bronze: 107, silver: 88, gold: 84 },
-  freezer: { bronze: 110, silver: 94, gold: 92 },
-  sushi: { bronze: 92, silver: 77, gold: 73 },
-  diner: { bronze: 102, silver: 87, gold: 84 },
+  picnic: { bronze: 90, silver: 81, gold: 77 },
+  nacho: { bronze: 104, silver: 86, gold: 83 },
+  freezer: { bronze: 127, silver: 113, gold: 108 },
+  sushi: { bronze: 108, silver: 90, gold: 86 },
+  diner: { bronze: 101, silver: 88, gold: 84 },
 };
 
 export const MEDAL_ICON: Record<Medal, string> = { bronze: '🥉', silver: '🥈', gold: '🥇' };

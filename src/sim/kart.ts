@@ -399,18 +399,18 @@ export function stepKart(k: Kart, inp: Input, track: Track, dt: number, pads: Pa
       const sign = Math.sign(loc2.lat);
       const over = Math.abs(loc2.lat) - edgeLimit;
       const nx = -track.tz[loc2.i], nz = track.tx[loc2.i];
-      k.x -= nx * sign * (over + 0.05);
-      k.z -= nz * sign * (over + 0.05);
+      k.x -= nx * sign * (over + 0.08);
+      k.z -= nz * sign * (over + 0.08);
       const into = Math.abs(Math.sin(wrapAngle(k.h - track.heading(loc2.i))));
       const power = into * Math.abs(k.speed);
-      k.speed *= 1 - 0.55 * into;
-      k.slip *= 0.5;
+      k.speed *= 1 - 0.48 * into;
+      k.slip *= 0.45;
       if (power > 11) {
         k.boostT = 0;
         k.fireLevel = 0;
       }
       const along = Math.cos(wrapAngle(k.h - track.heading(loc2.i))) >= 0 ? track.heading(loc2.i) : track.heading(loc2.i) + Math.PI;
-      k.h = wrapAngle(k.h + wrapAngle(along - k.h) * 0.35);
+      k.h = wrapAngle(k.h + wrapAngle(along - k.h) * (0.25 + 0.35 * into));
       if (power > 4) ev.push({ k: 'wall', power });
     }
   }

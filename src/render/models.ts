@@ -338,13 +338,13 @@ export function buildRacer(def: CharacterDef): RacerModel {
   const brakeMat = new THREE.MeshStandardMaterial({ color: 0xff2424, emissive: 0xff1e1e, emissiveIntensity: 0.4, roughness: 0.3 });
   mesh(body, box(0.68, 0.09, 0.06), brakeMat, 0, 0.52, -1.13, false);
 
-  // Headlights + subtle night light cones
+  // Headlights + subtle forward night light cones (+Z is kart forward)
   const lamp = glow(0xfff2a8, 0.9), lg = sph(0.09, 8);
   const headlights = put(body, new THREE.Group());
-  const coneMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide });
-  const coneGeo = new THREE.ConeGeometry(1.1, 5.5, 10, 1, true);
-  coneGeo.translate(0, -2.75, 0);
-  coneGeo.rotateX(PI / 2);
+  const coneMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide });
+  const coneGeo = new THREE.ConeGeometry(0.95, 6.2, 12, 1, true);
+  coneGeo.translate(0, -3.1, 0);
+  coneGeo.rotateX(-PI / 2 + 0.05);
   for (const s of [-1, 1]) {
     mesh(body, lg, lamp, s * 0.36, 0.5, 1.06, false);
     const beam = new THREE.Mesh(coneGeo, coneMat);

@@ -39,11 +39,11 @@ export class Track {
     this.mirrored = mirror;
     const activeDef: TrackDef = mirror
       ? {
-          ...def,
-          points: def.points.map(([x, z, y, w, e, b]): ControlPoint => [x, -z, y, w, e, b]),
-          pads: def.pads.map((p) => ({ ...p, lat: -p.lat })),
-          hazards: def.hazards?.map((h) => ({ ...h, lat: -h.lat })),
-        }
+        ...def,
+        points: def.points.map(([x, z, y, w, e, b]): ControlPoint => [x, -z, y, w, e, b]),
+        pads: def.pads.map((p) => ({ ...p, lat: -p.lat })),
+        hazards: def.hazards?.map((h) => ({ ...h, lat: -h.lat })),
+      }
       : def;
     this.def = activeDef;
     const pts = activeDef.points;
@@ -153,7 +153,7 @@ export class Track {
       let d = dx * dx + dz * dz;
       if (!Number.isNaN(py)) {
         const dy = py - this.y[i];
-        if (Math.abs(dy) > 4) d += dy * dy * 40;
+        if (Math.abs(dy) > 3.5) d += dy * dy * 120;
       }
       if (d < bestD) {
         bestD = d;
@@ -215,7 +215,7 @@ function projT(px: number, pz: number, ax: number, az: number, bx: number, bz: n
 }
 
 /** How far past the road edge the shoulder runs for each edge kind, in meters. */
-export const SHOULDER: Record<EdgeKind, number> = { wall: 1.2, grass: 11, kill: 2.5 };
+export const SHOULDER: Record<EdgeKind, number> = { wall: 0.15, grass: 11, kill: 2.5 };
 
 const cache = new Map<string, Track>();
 export function getTrack(def: TrackDef, mirror = false): Track {

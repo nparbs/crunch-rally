@@ -317,7 +317,10 @@ export class World {
     this.preview = { model, group, ring, popT: 0.4 };
     this.scene.background = new THREE.Color(0xffb35c);
     this.scene.fog = null;
+    this.hemi.color.setHex(0xffffff);
+    this.hemi.groundColor.setHex(0x667744);
     this.hemi.intensity = 1.4;
+    this.sun.color.setHex(0xffffff);
     this.sun.intensity = 2.2;
     this.resetSun();
     this.camera.fov = 66;
@@ -384,6 +387,11 @@ export class World {
     this.podium = { group, slots };
     this.scene.background = new THREE.Color(0xffb8d6);
     this.scene.fog = null;
+    this.hemi.color.setHex(0xffffff);
+    this.hemi.groundColor.setHex(0x886677);
+    this.hemi.intensity = 1.45;
+    this.sun.color.setHex(0xffffff);
+    this.sun.intensity = 2.2;
     this.sun.position.set(14, 30, 22);
     this.sun.target.position.set(0, 0, 0);
     this.camera.fov = 48;
@@ -467,8 +475,27 @@ export class World {
     this.scene.fog = new THREE.Fog(fogCol, 120, this.lowPower ? 420 : 680);
     this.skyDome = buildSkyDome(skyTop, skyHor, isNight);
     this.scene.add(this.skyDome);
-    this.hemi.intensity = isNight ? 0.65 : 1.4;
-    this.sun.intensity = isNight ? 1.0 : 2.2;
+    if (isNight) {
+      // Crisp neon-moonlight palette so night asphalt, neon stripes, and karts read vibrantly.
+      this.hemi.color.setHex(0x9cb4ff);
+      this.hemi.groundColor.setHex(0x3a2452);
+      this.hemi.intensity = 1.05;
+      this.sun.color.setHex(0xd4e4ff);
+      this.sun.intensity = 1.35;
+    } else if (!arena && th.props === 'sushi') {
+      // Warm twilight lantern atmosphere.
+      this.hemi.color.setHex(0xffd2b8);
+      this.hemi.groundColor.setHex(0x4c3558);
+      this.hemi.intensity = 1.3;
+      this.sun.color.setHex(0xffdfb8);
+      this.sun.intensity = 2.0;
+    } else {
+      this.hemi.color.setHex(0xffffff);
+      this.hemi.groundColor.setHex(0x667744);
+      this.hemi.intensity = 1.4;
+      this.sun.color.setHex(0xffffff);
+      this.sun.intensity = 2.2;
+    }
 
     if (arena) {
       this.trackGroup = buildArena(arena);
@@ -477,8 +504,6 @@ export class World {
       this.trackGroup = buildTrack(tr);
       this.scene.add(this.trackGroup);
       this.scenery = buildScenery(tr);
-      const salsa = this.scenery.getObjectByName('salsa');
-      if (salsa) salsa.position.y += 0.6;
       this.scene.add(this.scenery);
     }
 
@@ -517,9 +542,9 @@ export class World {
     }
     const spSpots = arena
       ? Array.from({ length: 12 }, (_, i) => {
-          const a = (i / 12) * Math.PI * 2, rad = i % 2 ? 28 : 42;
-          return { x: Math.cos(a) * rad, y: 0, z: Math.sin(a) * rad };
-        })
+        const a = (i / 12) * Math.PI * 2, rad = i % 2 ? 28 : 42;
+        return { x: Math.cos(a) * rad, y: 0, z: Math.sin(a) * rad };
+      })
       : sprinkleSpots(tr);
     for (const p of spSpots) {
       const sp = buildItem('sprinkle');

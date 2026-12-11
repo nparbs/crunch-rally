@@ -32,7 +32,7 @@ let sfxVol = 1;
 let muted = false;
 let hooksInstalled = false;
 
-const MUSIC_BASE = 0.22; // musicBus gain at musicVol = 1
+const MUSIC_BASE = 0.28; // musicBus gain at musicVol = 1
 
 // engine nodes
 let eng: {
@@ -370,154 +370,203 @@ function destroyRivals(): void {
 }
 
 // ---- music ----
-// Step sequencer on an 8th-note grid (8 steps per bar). Every tune is a table entry:
-//  - roots[]: bass root (MIDI) per bar, cycling; chords[]: arpeggio tones above the root, same indexing
-//  - melody[]: 16-step phrases (2 bars each, offsets from C5 = MIDI 72, -1 = rest), cycling every 2 bars
-//  - bars: loop length in bars
-type DrumStyle = 'rock' | 'soft' | 'drive' | 'party';
+// 16th-note groove sequencer with warm filtered synth instruments, chord comping,
+// stereo slapback echo, swing feel, and bar-4 drum fills.
+// Melody encoding (16 steps per bar, 2-bar = 32-step phrases):
+//   >= 0 : MIDI offset above tune.baseMidi
+//   -1   : rest
+//   -2   : sustain (extend previous note by 1 step)
+
+type LeadStyle = 'brass' | 'marimba' | 'koto' | 'organ' | 'synth';
+type DrumStyle = 'circuit' | 'winter' | 'fiesta' | 'rockabilly' | 'tokyo' | 'funk' | 'party' | 'lounge';
+
 type Tune = {
-  bpm: number; bars: number;
-  roots: number[]; chords: number[][]; melody: number[][];
-  bass: number[]; bassWave: OscillatorType; bassVol: number;
-  lead: OscillatorType; leadVol: number; leadLen: number; bell: number; // bell = extra sine octave above lead (volume, 0 = off)
-  arpWave: OscillatorType; arpVol: number; arpOct: number;
-  drums: DrumStyle; gain: number; // gain = per-tune loudness trim
+  bpm: number;
+  swing: number; // 0..0.18 shuffle amount on odd 16ths
+  baseMidi: number;
+  roots: number[]; // bass MIDI root per bar (length 8)
+  chords: number[][]; // chord intervals above root (length 8)
+  melody: number[][]; // array of 32-step (2-bar) phrases
+  bass: number[]; // 16-step pattern (semitones above root, -1 = rest)
+  comp: number[]; // 16-step chord comping (0 = off, 1 = short stab, 2 = warm hold)
+  lead: LeadStyle;
+  leadVol: number;
+  bassVol: number;
+  compVol: number;
+  bell: number; // sparkle overtone multiplier (0..0.5)
+  drums: DrumStyle;
+  gain: number;
 };
 
+const _ = -100; // rest
+const H = -99; // hold / sustain
+
 const TUNES: Tune[] = [
-  { // 0: classic. C Am F G, bright and bouncy (the original tune, unchanged)
-    bpm: 130, bars: 16,
-    roots: [48, 45, 41, 43],
-    chords: [[0, 4, 7], [0, 3, 7], [0, 4, 7], [0, 4, 7]],
-    melody: [
-      [0, -1, 4, 7, 4, -1, 7, 9, 7, 4, 2, 4, 0, -1, -1, -1],
-      [9, -1, 9, 7, 9, 12, 9, 7, 5, 7, 9, 5, 4, -1, 2, -1],
-      [5, -1, 9, 12, 9, -1, 12, 14, 12, 9, 7, 9, 5, -1, -1, -1],
-      [7, 11, 14, 11, 7, 11, 14, 11, 12, 11, 9, 7, 7, -1, -1, -1],
+  {
+    // 0: Picnic Park — Sunny arcade circuit brass + bouncy Rhodes comp in C major (I - V - vi - iii | IV - I - ii - V)
+    bpm: 128, swing: 0.06, baseMidi: 72,
+    roots: [48, 43, 45, 40, 41, 48, 50, 43],
+    chords: [
+      [0, 4, 7, 11], [0, 4, 7, 10], [0, 3, 7, 10], [0, 3, 7, 10],
+      [0, 4, 7, 11], [0, 4, 7, 11], [0, 3, 7, 10], [0, 4, 7, 10],
     ],
-    bass: [0, -1, 12, -1, 0, -1, 7, -1], bassWave: 'triangle', bassVol: 0.35,
-    lead: 'square', leadVol: 0.12, leadLen: 0.9, bell: 0,
-    arpWave: 'square', arpVol: 0.04, arpOct: 24,
-    drums: 'rock', gain: 1,
+    melody: [
+      // Bars 1-2: Catchy bouncy main hook
+      [4, H, 7, _, 12, H, 11, 9, 7, H, _, 4, 7, _, 9, _,  7, H, H, _, 4, _, 2, 4, 7, H, _, _, _, _, _, _],
+      // Bars 3-4: Answer phrase rising
+      [9, H, 12, _, 16, H, 14, 12, 11, H, _, 7, 9, _, 11, _,  12, H, 9, _, 7, _, 4, _, 7, H, _, _, _, _, _, _],
+      // Bars 5-6: B-section soar on IV -> I
+      [12, H, 14, 16, 17, H, 16, 14, 16, H, 12, _, 9, _, 12, _,  14, H, 16, 14, 12, H, 9, 7, 9, H, 12, _, _, _, _, _],
+      // Bars 7-8: Turnaround buildup back to C
+      [14, H, 14, 12, 14, _, 16, _, 17, H, 14, _, 12, _, 11, _,  14, H, 16, _, 19, H, 16, 14, 12, H, H, _, _, _, _, _],
+    ],
+    bass: [0, _, 0, _, 12, _, 7, _, 0, _, 12, _, 7, _, 10, _],
+    comp: [2, 0, 0, 1, 0, 0, 1, 0, 0, 0, 2, 0, 0, 1, 0, 0],
+    lead: 'brass', leadVol: 0.24, bassVol: 0.36, compVol: 0.13, bell: 0.12,
+    drums: 'circuit', gain: 1.0,
   },
-  { // 1: ice. D minor-ish (Dm Bb F C), slower, glassy triangle lead with sparkle bells and light drums
-    bpm: 112, bars: 16,
-    roots: [50, 46, 53, 48],
-    chords: [[0, 3, 7], [0, 4, 7], [0, 4, 7], [0, 4, 7]],
-    melody: [
-      [14, -1, 17, 14, 12, -1, 9, -1, 10, -1, 14, 12, 10, 9, 5, -1],
-      [9, 12, 17, 12, 9, 12, 16, 12, 7, 12, 16, 19, 16, 12, 7, -1],
-      [17, -1, 14, -1, 17, 21, 19, 17, 14, -1, 17, -1, 14, 10, 12, 14],
-      [12, -1, 9, 12, 17, -1, 16, 14, 12, -1, -1, 7, 12, 16, 14, -1],
+  {
+    // 1: Freezer Aisle — Shimmering winter marimba & celesta in D minor / F major
+    bpm: 120, swing: 0.04, baseMidi: 74,
+    roots: [50, 46, 53, 48, 50, 46, 43, 45],
+    chords: [
+      [0, 3, 7, 10], [0, 4, 7, 11], [0, 4, 7, 11], [0, 4, 7, 10],
+      [0, 3, 7, 10], [0, 4, 7, 11], [0, 3, 7, 10], [0, 4, 7, 10],
     ],
-    bass: [0, -1, -1, -1, 7, -1, 12, -1], bassWave: 'sine', bassVol: 0.42,
-    lead: 'triangle', leadVol: 0.15, leadLen: 1.5, bell: 0.35,
-    arpWave: 'sine', arpVol: 0.07, arpOct: 36,
-    drums: 'soft', gain: 1,
+    melody: [
+      [0, _, 3, _, 7, H, 10, _, 9, H, 7, _, 3, _, 5, _,  7, H, _, 3, 5, _, 7, _, 10, H, H, _, _, _, _, _],
+      [12, _, 10, _, 9, H, 7, _, 5, H, 3, _, 5, _, 7, _,  9, H, 10, _, 12, H, 14, _, 12, H, _, _, _, _, _, _],
+      [15, H, 14, 12, 10, H, 7, _, 12, H, 10, 9, 7, H, 3, _,  5, _, 7, _, 10, H, 12, _, 14, H, 12, 10, 9, H, _, _],
+      [7, _, 10, _, 14, H, 12, 10, 9, H, 7, _, 5, _, 3, _,  5, H, 7, _, 9, H, 12, _, 10, H, 9, _, 7, _, _, _],
+    ],
+    bass: [0, _, _, _, 7, _, 12, _, 0, _, _, 7, 10, _, 7, _],
+    comp: [2, 0, 0, 0, 1, 0, 0, 1, 0, 0, 2, 0, 0, 0, 1, 0],
+    lead: 'marimba', leadVol: 0.28, bassVol: 0.34, compVol: 0.12, bell: 0.38,
+    drums: 'winter', gain: 1.02,
   },
-  { // 2: volcano. E minor/phrygian (Em Em G F), fast and driving, gritty saw bass, four-on-the-floor
-    bpm: 148, bars: 16,
-    roots: [40, 40, 43, 41],
-    chords: [[0, 3, 7], [0, 3, 7], [0, 4, 7], [0, 4, 7]],
-    melody: [
-      [4, -1, 4, 7, 4, -1, 5, 4, 4, -1, 11, 9, 7, -1, 5, 4],
-      [7, -1, 7, 11, 14, -1, 11, 7, 5, -1, 5, 9, 12, -1, 9, 5],
-      [16, -1, 16, 14, 11, -1, 14, 11, 9, 7, 9, 11, 7, -1, 4, -1],
-      [14, 14, -1, 11, 7, 11, 14, -1, 12, 9, 5, 9, 12, -1, 11, -1],
+  {
+    // 2: Nacho Volcano — Blazing spicy fiesta brass in E Phrygian / flamenco kart turbo!
+    bpm: 146, swing: 0.02, baseMidi: 76,
+    roots: [40, 41, 43, 41, 40, 41, 43, 47],
+    chords: [
+      [0, 3, 7, 10], [0, 4, 7, 11], [0, 4, 7, 10], [0, 4, 7, 11],
+      [0, 3, 7, 10], [0, 4, 7, 11], [0, 4, 7, 10], [0, 4, 7, 10],
     ],
-    bass: [0, 0, 12, 0, 0, 0, 7, 12], bassWave: 'sawtooth', bassVol: 0.16,
-    lead: 'square', leadVol: 0.1, leadLen: 0.75, bell: 0,
-    arpWave: 'square', arpVol: 0.035, arpOct: 24,
-    drums: 'drive', gain: 0.9,
+    melody: [
+      [0, _, 0, 1, 4, H, 5, 4, 1, H, 0, _, 4, _, 7, _,  8, H, 7, 5, 4, H, 1, _, 0, H, _, _, _, _, _, _],
+      [7, _, 7, 8, 10, H, 8, 7, 5, H, 4, _, 5, _, 7, _,  8, H, 10, _, 12, H, 10, 8, 7, H, _, _, _, _, _, _],
+      [12, _, 12, 13, 16, H, 13, 12, 10, H, 8, _, 7, _, 8, _,  10, H, 8, 7, 5, H, 4, 5, 7, H, _, _, _, _, _, _],
+      [12, H, 10, 8, 7, _, 8, 10, 12, H, 13, _, 12, _, 10, _,  11, H, 12, _, 11, _, 7, _, 4, H, 7, _, 12, H, _, _],
+    ],
+    bass: [0, 0, _, 12, 0, _, 7, _, 0, 0, _, 12, 10, _, 7, _],
+    comp: [1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0],
+    lead: 'brass', leadVol: 0.25, bassVol: 0.35, compVol: 0.14, bell: 0.08,
+    drums: 'fiesta', gain: 0.96,
   },
-  { // 3: podium / results jingle. G major (G C D G), short, cheerful, 8 bars
-    bpm: 124, bars: 8,
-    roots: [55, 48, 50, 55],
-    chords: [[0, 4, 7], [0, 4, 7], [0, 4, 7], [0, 4, 7]],
-    melody: [
-      [7, -1, 11, 14, 19, -1, 14, 11, 12, -1, 16, 19, 16, -1, 12, -1],
-      [14, 18, 21, 18, 14, -1, 18, -1, 19, -1, 14, 11, 7, -1, 11, 14],
-      [19, -1, 19, 16, 12, 16, 19, -1, 24, -1, 19, 16, 12, -1, 16, -1],
-      [21, -1, 18, 14, 18, 21, 18, -1, 19, -1, 14, 11, 14, 19, -1, 19],
+  {
+    // 3: Podium / Victory — Jubilant triumphant brass & glockenspiel in G major
+    bpm: 126, swing: 0.05, baseMidi: 79,
+    roots: [43, 48, 50, 43, 40, 45, 48, 50],
+    chords: [
+      [0, 4, 7, 11], [0, 4, 7, 11], [0, 4, 7, 10], [0, 4, 7, 11],
+      [0, 3, 7, 10], [0, 3, 7, 10], [0, 4, 7, 11], [0, 4, 7, 10],
     ],
-    bass: [0, -1, 12, -1, 7, -1, 12, -1], bassWave: 'triangle', bassVol: 0.33,
-    lead: 'square', leadVol: 0.11, leadLen: 0.85, bell: 0.3,
-    arpWave: 'triangle', arpVol: 0.06, arpOct: 24,
-    drums: 'party', gain: 0.95,
+    melody: [
+      [0, _, 4, _, 7, H, 12, _, 11, H, 9, _, 7, _, 4, _,  5, H, 7, _, 9, H, 12, _, 11, H, 7, _, _, _, _, _],
+      [9, _, 11, _, 12, H, 14, _, 16, H, 14, _, 12, _, 9, _,  11, H, 14, _, 16, H, 19, _, 19, H, H, _, _, _, _, _],
+    ],
+    bass: [0, _, 12, _, 7, _, 12, _, 0, _, 7, _, 12, _, 7, _],
+    comp: [2, 0, 0, 1, 0, 0, 2, 0, 0, 0, 1, 0, 0, 1, 0, 0],
+    lead: 'brass', leadVol: 0.24, bassVol: 0.34, compVol: 0.14, bell: 0.32,
+    drums: 'party', gain: 0.96,
   },
-  { // 4: sushi. D minor pentatonic / yo-scale plucky koto vibe + punchy drums
-    bpm: 136, bars: 16,
-    roots: [50, 48, 45, 48],
-    chords: [[0, 2, 7], [0, 4, 7], [0, 3, 7], [0, 5, 7]],
-    melody: [
-      [14, -1, 17, 19, 21, -1, 19, 17, 14, -1, 12, 9, 12, -1, 14, -1],
-      [21, -1, 19, 17, 14, 17, 19, -1, 17, 14, 12, 9, 7, -1, 9, -1],
-      [12, 14, 17, -1, 19, 17, 14, 12, 9, -1, 12, 14, 17, -1, -1, -1],
-      [24, -1, 21, 19, 17, 19, 21, -1, 19, 17, 14, 12, 14, -1, -1, -1],
+  {
+    // 4: Conveyor Sushi Bar — Funky Tokyo fusion koto lead + slap bass in D Yo-pentatonic
+    bpm: 138, swing: 0.05, baseMidi: 74,
+    roots: [50, 48, 45, 48, 50, 53, 55, 45],
+    chords: [
+      [0, 2, 7, 10], [0, 4, 7, 9], [0, 3, 7, 10], [0, 5, 7, 10],
+      [0, 2, 7, 10], [0, 4, 7, 9], [0, 5, 7, 10], [0, 4, 7, 10],
     ],
-    bass: [0, -1, 0, 7, 12, -1, 7, -1], bassWave: 'triangle', bassVol: 0.36,
-    lead: 'triangle', leadVol: 0.16, leadLen: 0.55, bell: 0.45,
-    arpWave: 'sine', arpVol: 0.06, arpOct: 24,
-    drums: 'rock', gain: 0.98,
+    melody: [
+      [0, _, 5, 7, 10, _, 7, 5, 0, _, 3, 5, 7, H, _, _,  10, _, 12, _, 14, H, 12, 10, 7, H, 5, _, 3, _, _, _],
+      [5, _, 7, 10, 12, _, 10, 7, 5, _, 3, 0, 3, _, 5, _,  7, _, 10, 12, 15, H, 12, 10, 12, H, _, _, _, _, _, _],
+      [14, _, 14, 12, 10, _, 7, 5, 7, _, 10, _, 12, H, _, _,  15, _, 14, 12, 10, _, 7, _, 10, H, 12, _, 14, _, _, _],
+      [17, H, 15, 14, 12, _, 10, 7, 10, _, 12, 14, 12, _, 10, _,  7, _, 5, 7, 10, H, 7, 5, 0, H, H, _, _, _, _, _],
+    ],
+    bass: [0, _, 0, 12, _, 7, 10, _, 0, _, 12, _, 7, _, 10, 12],
+    comp: [1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0],
+    lead: 'koto', leadVol: 0.3, bassVol: 0.38, compVol: 0.12, bell: 0.25,
+    drums: 'tokyo', gain: 1.0,
   },
-  { // 5: diner. Swinging 1950s rock-n-roll in A major (A D E A)
-    bpm: 142, bars: 16,
-    roots: [45, 45, 50, 52],
-    chords: [[0, 4, 7], [0, 4, 9], [0, 4, 7], [0, 4, 7]],
-    melody: [
-      [9, -1, 13, 16, 18, -1, 16, 13, 9, -1, 11, 12, 13, -1, 9, -1],
-      [14, -1, 18, 21, 19, -1, 18, 14, 16, -1, 13, 11, 9, -1, -1, -1],
-      [21, -1, 19, 18, 16, -1, 13, 11, 9, 11, 13, 16, 18, -1, 16, -1],
-      [16, 14, 13, 11, 9, -1, 13, 16, 21, -1, 18, 16, 13, -1, 9, -1],
+  {
+    // 5: Midnight Diner — Swinging 1950s neon jukebox rock-n-roll in A major (organ + walking boogie bass!)
+    bpm: 136, swing: 0.15, baseMidi: 69,
+    roots: [45, 45, 50, 50, 45, 52, 50, 52],
+    chords: [
+      [0, 4, 7, 9], [0, 4, 7, 10], [0, 4, 7, 9], [0, 4, 7, 10],
+      [0, 4, 7, 9], [0, 4, 7, 10], [0, 4, 7, 10], [0, 4, 7, 10],
     ],
-    bass: [0, 4, 7, 9, 10, 9, 7, 4], bassWave: 'sawtooth', bassVol: 0.14,
-    lead: 'square', leadVol: 0.11, leadLen: 0.75, bell: 0.18,
-    arpWave: 'triangle', arpVol: 0.05, arpOct: 24,
-    drums: 'drive', gain: 0.92,
+    melody: [
+      [4, _, 7, 9, 12, H, 9, 7, 4, _, 3, 4, 7, _, 4, _,  0, _, 4, 7, 9, H, 7, 4, 7, H, _, _, _, _, _, _],
+      [9, _, 12, 14, 16, H, 14, 12, 9, _, 7, 9, 12, H, _, _,  14, _, 12, 9, 7, _, 4, _, 9, H, _, _, _, _, _, _],
+      [16, H, 15, 16, 19, H, 16, 14, 12, H, 9, _, 12, _, 14, _,  16, _, 14, 12, 9, _, 7, _, 12, H, 9, _, 7, _, _, _],
+      [12, _, 11, 12, 14, H, 12, 9, 7, _, 9, 12, 16, H, _, _,  19, H, 16, 14, 12, _, 9, 7, 12, H, H, _, _, _, _, _],
+    ],
+    bass: [0, _, 4, _, 7, _, 9, _, 10, _, 9, _, 7, _, 4, _],
+    comp: [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0],
+    lead: 'organ', leadVol: 0.25, bassVol: 0.38, compVol: 0.14, bell: 0.1,
+    drums: 'rockabilly', gain: 0.98,
   },
-  { // 6: battle. Fast arena funk in G minor
-    bpm: 144, bars: 8,
-    roots: [43, 43, 48, 46],
-    chords: [[0, 3, 7], [0, 3, 10], [0, 3, 7], [0, 4, 7]],
-    melody: [
-      [7, -1, 10, 7, 14, -1, 13, 12, 10, -1, 7, 5, 7, -1, -1, -1],
-      [19, -1, 17, 15, 14, -1, 10, 12, 14, 15, 17, 14, 19, -1, 15, -1],
-      [12, -1, 15, 19, 17, -1, 15, 12, 10, -1, 12, 15, 14, -1, 10, -1],
-      [17, 15, 14, 12, 10, -1, 12, 14, 19, -1, 17, 14, 15, -1, 19, -1],
+  {
+    // 6: Battle Arena — High-energy arcade funk in G minor
+    bpm: 144, swing: 0.08, baseMidi: 79,
+    roots: [43, 43, 48, 46, 43, 46, 48, 50],
+    chords: [
+      [0, 3, 7, 10], [0, 3, 7, 10], [0, 3, 7, 10], [0, 4, 7, 10],
+      [0, 3, 7, 10], [0, 4, 7, 11], [0, 3, 7, 10], [0, 4, 7, 10],
     ],
-    bass: [0, 0, -1, 12, 0, -1, 10, 7], bassWave: 'sawtooth', bassVol: 0.16,
-    lead: 'square', leadVol: 0.11, leadLen: 0.65, bell: 0,
-    arpWave: 'square', arpVol: 0.04, arpOct: 24,
-    drums: 'drive', gain: 0.92,
+    melody: [
+      [0, _, 3, 5, 7, _, 6, 5, 3, _, 0, -2, 0, _, 3, _,  7, H, 5, 3, 5, _, 3, 0, 3, H, _, _, _, _, _, _],
+      [12, _, 10, 7, 10, _, 7, 5, 7, _, 5, 3, 5, _, 7, _,  10, H, 12, _, 15, H, 12, 10, 12, H, _, _, _, _, _, _],
+    ],
+    bass: [0, 0, _, 12, _, 0, 10, _, 0, _, 12, _, 7, _, 10, 11],
+    comp: [1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0],
+    lead: 'synth', leadVol: 0.24, bassVol: 0.38, compVol: 0.14, bell: 0.08,
+    drums: 'funk', gain: 0.96,
   },
-  { // 7: title / showroom groove. Warm, breezy arcade chill
-    bpm: 116, bars: 8,
-    roots: [48, 45, 41, 43],
-    chords: [[0, 4, 7], [0, 3, 7], [0, 4, 7], [0, 5, 7]],
-    melody: [
-      [0, -1, 4, 7, 12, -1, 9, 7, 5, -1, 7, 9, 7, -1, 4, -1],
-      [9, -1, 12, 16, 14, -1, 12, 9, 7, -1, 11, 14, 12, -1, -1, -1],
-      [5, -1, 9, 12, 11, -1, 9, 7, 4, -1, 7, 9, 5, -1, -1, -1],
-      [7, -1, 11, 14, 16, -1, 14, 11, 12, -1, 7, 4, 0, -1, -1, -1],
+  {
+    // 7: Title / Showroom — Breezy sunset arcade chill in F major (FMaj7 - Dm7 - Gm7 - C9)
+    bpm: 118, swing: 0.1, baseMidi: 77,
+    roots: [41, 50, 43, 48, 41, 45, 46, 48],
+    chords: [
+      [0, 4, 7, 11], [0, 3, 7, 10], [0, 3, 7, 10], [0, 4, 7, 10],
+      [0, 4, 7, 11], [0, 3, 7, 10], [0, 4, 7, 11], [0, 5, 7, 10],
     ],
-    bass: [0, -1, -1, 7, 12, -1, 7, -1], bassWave: 'sine', bassVol: 0.34,
-    lead: 'triangle', leadVol: 0.12, leadLen: 1.1, bell: 0.25,
-    arpWave: 'sine', arpVol: 0.05, arpOct: 24,
-    drums: 'soft', gain: 0.78,
+    melody: [
+      [4, H, 7, _, 9, H, 7, 4, 2, H, 4, _, 7, H, _, _,  9, H, 12, _, 11, H, 9, 7, 4, H, H, _, _, _, _, _],
+      [7, H, 9, 12, 14, H, 12, 9, 12, H, 9, _, 7, _, 4, _,  5, H, 7, _, 9, H, 7, 4, 0, H, H, _, _, _, _, _],
+    ],
+    bass: [0, _, _, 7, 12, _, 7, _, 0, _, _, 7, 10, _, 7, _],
+    comp: [2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0],
+    lead: 'marimba', leadVol: 0.24, bassVol: 0.34, compVol: 0.15, bell: 0.25,
+    drums: 'lounge', gain: 0.88,
   },
 ];
 
 const PODIUM_TUNE = 3;
 const TITLE_TUNE = 7;
-const STEPS_PER_BAR = 8;
-const MUSIC_TICK_MS = 80;
+const STEPS_PER_BAR = 16;
+const MUSIC_TICK_MS = 60;
 
 let musicOn = false;
 let tuneIdx = 0;
 let tempoMult = 1;
 let musicTimer: ReturnType<typeof setInterval> | null = null;
-let musicSess: GainNode | null = null; // per-run gain so stopping / switching tunes cuts cleanly
-let musicDest: AudioNode | null = null;
+let musicSess: GainNode | null = null;
+let musicDry: GainNode | null = null;
+let musicFx: GainNode | null = null;
+let musicCleanup: (() => void) | null = null;
 let nextStepTime = 0;
 let stepIdx = 0;
 
@@ -531,81 +580,319 @@ function resolveTune(t: TuneId | undefined): number {
   return 0;
 }
 
-const stepDur = (tune: Tune) => 60 / tune.bpm / 2 / tempoMult;
+const stepDur = (tune: Tune) => 60 / tune.bpm / 4 / tempoMult;
+
+// ---- Warm Musical Synth Voices ----
+
+function voiceLead(style: LeadStyle, freq: number, t: number, dur: number, vol: number, bell: number): void {
+  if (!ctx || !musicDry) return;
+  t = Math.max(t, ctx.currentTime);
+  const g = ctx.createGain();
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.connect(g);
+  g.connect(musicDry);
+  if (musicFx) {
+    const send = ctx.createGain();
+    send.gain.value = style === 'marimba' || style === 'koto' ? 0.38 : 0.24;
+    g.connect(send).connect(musicFx);
+    setTimeout(() => { try { send.disconnect(); } catch { /* ignore */ } }, (dur + 0.5) * 1000);
+  }
+
+  const oscs: OscillatorNode[] = [];
+  const addOsc = (type: OscillatorType, f: number, detune = 0, gainMul = 1) => {
+    const o = ctx!.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(f, t);
+    if (detune) o.detune.setValueAtTime(detune, t);
+    if (gainMul !== 1) {
+      const og = ctx!.createGain();
+      og.gain.value = gainMul;
+      o.connect(og).connect(lp);
+      o.onended = () => { o.disconnect(); og.disconnect(); };
+    } else {
+      o.connect(lp);
+      o.onended = () => { o.disconnect(); };
+    }
+    o.start(t);
+    o.stop(t + dur + 0.05);
+    oscs.push(o);
+  };
+
+  if (style === 'brass') {
+    lp.Q.value = 1.8;
+    lp.frequency.setValueAtTime(Math.min(6200, freq * 7), t);
+    lp.frequency.exponentialRampToValueAtTime(Math.max(900, freq * 2.6), t + Math.min(0.14, dur * 0.7));
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.014);
+    g.gain.setValueAtTime(vol * 0.82, t + Math.max(0.02, dur * 0.65));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.03);
+    addOsc('sawtooth', freq, -7, 0.55);
+    addOsc('sawtooth', freq, 7, 0.55);
+  } else if (style === 'marimba') {
+    lp.Q.value = 0.7;
+    lp.frequency.setValueAtTime(4800, t);
+    lp.frequency.exponentialRampToValueAtTime(1600, t + Math.min(0.16, dur));
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.04);
+    addOsc('sine', freq, 0, 0.85);
+    addOsc('triangle', freq * 2, 0, 0.25);
+    addOsc('sine', freq * 4, 0, 0.12);
+  } else if (style === 'koto') {
+    lp.Q.value = 2.2;
+    lp.frequency.setValueAtTime(5400, t);
+    lp.frequency.exponentialRampToValueAtTime(950, t + Math.min(0.11, dur * 0.8));
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.03);
+    addOsc('sawtooth', freq, -4, 0.5);
+    addOsc('triangle', freq * 2, 4, 0.35);
+  } else if (style === 'organ') {
+    lp.Q.value = 1.0;
+    lp.frequency.setValueAtTime(3400, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.008);
+    g.gain.setValueAtTime(vol * 0.85, t + Math.max(0.015, dur * 0.78));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.025);
+    addOsc('triangle', freq, 0, 0.6);
+    addOsc('sine', freq * 2, 3, 0.32);
+    addOsc('sine', freq * 3, -3, 0.16);
+  } else {
+    // 'synth' punchy arcade lead
+    lp.Q.value = 2.4;
+    lp.frequency.setValueAtTime(4800, t);
+    lp.frequency.exponentialRampToValueAtTime(1400, t + Math.min(0.15, dur * 0.8));
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.03);
+    addOsc('square', freq, -6, 0.42);
+    addOsc('sawtooth', freq, 6, 0.42);
+  }
+
+  if (bell > 0) {
+    tone('sine', freq * 2, freq * 2, t, Math.min(dur * 1.15, 0.38), vol * bell, musicDry, 0.003);
+  }
+
+  const last = oscs[oscs.length - 1];
+  if (last) {
+    const prevEnd = last.onended;
+    last.onended = (ev) => {
+      if (prevEnd) prevEnd.call(last, ev);
+      lp.disconnect();
+      g.disconnect();
+    };
+  }
+}
+
+function voiceBass(freq: number, t: number, dur: number, vol: number): void {
+  if (!ctx || !musicDry) return;
+  t = Math.max(t, ctx.currentTime);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.Q.value = 1.6;
+  lp.frequency.setValueAtTime(1350, t);
+  lp.frequency.exponentialRampToValueAtTime(280, t + Math.min(0.09, dur));
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.005);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.02);
+
+  const sub = ctx.createOscillator();
+  sub.type = 'sine';
+  sub.frequency.setValueAtTime(freq, t);
+  const bite = ctx.createOscillator();
+  bite.type = 'sawtooth';
+  bite.frequency.setValueAtTime(freq, t);
+  const bg = ctx.createGain();
+  bg.gain.value = 0.42;
+
+  sub.connect(g);
+  bite.connect(bg).connect(lp).connect(g);
+  g.connect(musicDry);
+  sub.start(t);
+  bite.start(t);
+  sub.stop(t + dur + 0.03);
+  bite.stop(t + dur + 0.03);
+  sub.onended = () => { sub.disconnect(); bite.disconnect(); bg.disconnect(); lp.disconnect(); g.disconnect(); };
+}
+
+function voiceChord(notes: number[], t: number, dur: number, vol: number): void {
+  if (!ctx || !musicDry) return;
+  t = Math.max(t, ctx.currentTime);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(2100, t);
+  lp.frequency.exponentialRampToValueAtTime(1100, t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.04);
+  lp.connect(g).connect(musicDry);
+  if (musicFx) {
+    const send = ctx.createGain();
+    send.gain.value = 0.25;
+    g.connect(send).connect(musicFx);
+    setTimeout(() => { try { send.disconnect(); } catch { /* ignore */ } }, (dur + 0.5) * 1000);
+  }
+  const per = 1 / Math.max(1, notes.length);
+  const oscs: OscillatorNode[] = [];
+  for (let i = 0; i < notes.length; i++) {
+    const o = ctx.createOscillator();
+    o.type = i === 0 ? 'triangle' : 'sawtooth';
+    o.frequency.setValueAtTime(hz(notes[i]), t);
+    const og = ctx.createGain();
+    og.gain.value = per * (i === 0 ? 1.0 : 0.42);
+    o.connect(og).connect(lp);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+    o.onended = () => { o.disconnect(); og.disconnect(); };
+    oscs.push(o);
+  }
+  const last = oscs[oscs.length - 1];
+  if (last) {
+    const prev = last.onended;
+    last.onended = (ev) => { if (prev) prev.call(last, ev); lp.disconnect(); g.disconnect(); };
+  }
+}
+
+function scheduleDrums(style: DrumStyle, inBar: number, bar: number, t: number, k: number): void {
+  if (!musicDry) return;
+  const bus = musicDry;
+  const kick = (v: number) => {
+    tone('sine', 165, 42, t, 0.13, v * k, bus, 0.002);
+    tone('triangle', 95, 45, t, 0.04, v * 0.35 * k, bus, 0.001);
+  };
+  const snare = (v: number) => {
+    noise(t, 0.11, v * k, 1900, 1200, 'bandpass', 0.85, bus);
+    tone('triangle', 195, 118, t, 0.065, v * 0.7 * k, bus, 0.002);
+  };
+  const hat = (v: number, open = false) => {
+    noise(t, open ? 0.13 : 0.028, v * k, 8500, 7500, 'highpass', 0.8, bus);
+  };
+  const tom = (f0: number, v: number) => tone('sine', f0, f0 * 0.62, t, 0.12, v * k, bus, 0.002);
+
+  // Every 4th bar (last 4 sixteenths): playful arcade tom/snare fill!
+  if (bar % 4 === 3 && inBar >= 12) {
+    if (inBar === 12) snare(0.24);
+    if (inBar === 13) tom(230, 0.28);
+    if (inBar === 14) tom(185, 0.3);
+    if (inBar === 15) snare(0.32);
+    return;
+  }
+
+  switch (style) {
+    case 'circuit':
+      if (inBar === 0 || inBar === 6 || inBar === 8 || inBar === 14) kick(inBar % 8 === 0 ? 0.48 : 0.32);
+      if (inBar === 4 || inBar === 12) snare(0.26);
+      if (inBar % 2 === 0) hat(inBar % 4 === 2 ? 0.09 : 0.055, inBar === 10);
+      break;
+    case 'winter':
+      if (inBar === 0 || inBar === 10) kick(0.36);
+      if (inBar === 4 || inBar === 12) noise(t, 0.11, 0.14 * k, 3600, 2200, 'bandpass', 0.9, bus);
+      if (inBar % 2 === 0) hat(inBar % 4 === 2 ? 0.07 : 0.04);
+      break;
+    case 'fiesta':
+      if (inBar === 0 || inBar === 4 || inBar === 8 || inBar === 12 || inBar === 14) kick(0.46);
+      if (inBar === 4 || inBar === 12) snare(0.27);
+      if (inBar === 3 || inBar === 7 || inBar === 11) tom(240, 0.18);
+      if (inBar % 2 === 1) hat(0.085);
+      break;
+    case 'rockabilly':
+      if (inBar === 0 || inBar === 8 || inBar === 10) kick(0.42);
+      if (inBar === 4 || inBar === 12) snare(0.28);
+      if (inBar % 2 === 0) hat(inBar % 4 === 2 ? 0.095 : 0.05, inBar === 14);
+      break;
+    case 'tokyo':
+      if (inBar === 0 || inBar === 3 || inBar === 8 || inBar === 11) kick(0.44);
+      if (inBar === 4 || inBar === 12) snare(0.26);
+      if (inBar === 7 || inBar === 15) snare(0.1);
+      hat(inBar % 2 === 0 ? 0.075 : 0.035, inBar === 14);
+      break;
+    case 'funk':
+      if (inBar === 0 || inBar === 6 || inBar === 8 || inBar === 10) kick(0.48);
+      if (inBar === 4 || inBar === 12) snare(0.28);
+      if (inBar === 9 || inBar === 15) snare(0.11);
+      hat(inBar % 2 === 0 ? 0.08 : 0.04, inBar === 6);
+      break;
+    case 'party':
+      if (inBar === 0 || inBar === 8) kick(0.44);
+      if (inBar === 4 || inBar === 12) snare(0.24);
+      if (inBar % 2 === 0) hat(0.075, inBar === 14);
+      break;
+    case 'lounge':
+      if (inBar === 0 || inBar === 10) kick(0.32);
+      if (inBar === 4 || inBar === 12) noise(t, 0.09, 0.11 * k, 3200, 1800, 'bandpass', 1.0, bus);
+      if (inBar % 2 === 0) hat(0.045);
+      break;
+  }
+
+  // Final lap: crisp 16th-note shaker drive!
+  if (tempoMult > 1.05 && inBar % 2 === 1) {
+    noise(t, 0.022, 0.065 * k, 9500, 8500, 'highpass', 0.9, bus);
+  }
+}
 
 function scheduleStep(tune: Tune, i: number, t: number, sd: number): void {
-  const bus = musicDest;
-  if (!bus) return;
+  if (!musicDry) return;
   const bar = Math.floor(i / STEPS_PER_BAR);
   const inBar = i % STEPS_PER_BAR;
   const ci = bar % tune.roots.length;
-  const shift = tempoMult > 1.05 ? 1 : 0; // final lap: whole tune up a semitone
+  const shift = tempoMult > 1.05 ? 1 : 0; // final lap: energetic +1 semitone key lift
   const root = tune.roots[ci] + shift;
   const k = tune.gain;
 
+  // Apply gentle swing delay to odd 16th notes.
+  const tNote = inBar % 2 === 1 ? t + sd * tune.swing : t;
+
+  // 1. Slap / walking bass
   const b = tune.bass[inBar];
-  if (b >= 0) tone(tune.bassWave, hz(root + b), hz(root + b), t, sd * 1.6, tune.bassVol * k, bus, 0.005);
-
-  const m = tune.melody[Math.floor(bar / 2) % tune.melody.length][(bar % 2) * STEPS_PER_BAR + inBar];
-  if (m >= 0) {
-    const n = 72 + m + shift;
-    tone(tune.lead, hz(n), hz(n), t, sd * tune.leadLen, tune.leadVol * k, bus, 0.004);
-    if (tune.bell > 0) tone('sine', hz(n + 12), hz(n + 12), t, sd * 1.2, tune.leadVol * tune.bell * k, bus, 0.003);
+  if (b >= 0) {
+    let bSteps = 1;
+    while (bSteps < 4 && tune.bass[(inBar + bSteps) % STEPS_PER_BAR] < 0) bSteps++;
+    voiceBass(hz(root + b), tNote, sd * Math.min(2.6, bSteps * 0.92), tune.bassVol * k);
   }
 
-  if (inBar % 2 === 1) {
-    const chord = tune.chords[ci];
-    const a = root + tune.arpOct + chord[(inBar >> 1) % chord.length];
-    tone(tune.arpWave, hz(a), hz(a), t, sd * 0.5, tune.arpVol * k, bus, 0.003);
+  // 2. Chord comping (warm filtered Rhodes / electric piano stabs)
+  const cmp = tune.comp[inBar];
+  if (cmp > 0) {
+    const ch = tune.chords[ci];
+    const voiced = ch.map((iv) => root + 12 + iv);
+    const dur = cmp === 2 ? sd * 3.2 : sd * 1.25;
+    voiceChord(voiced, tNote, dur, tune.compVol * k);
   }
 
-  // drums
-  const kick = (v: number) => tone('sine', 150, 45, t, 0.14, v * k, bus, 0.002);
-  const snare = (v: number) => noise(t, 0.09, v * k, 2500, 1800, 'highpass', 0.7, bus);
-  const hat = (v: number) => noise(t, 0.025, v * k, 7000, 7000, 'highpass', 0.7, bus);
-  switch (tune.drums) {
-    case 'rock':
-      if (inBar === 0 || inBar === 4) kick(0.5);
-      if (inBar === 2 || inBar === 6) snare(0.22); else hat(0.08);
-      break;
-    case 'soft':
-      if (inBar === 0 || inBar === 4) kick(0.32);
-      if (inBar === 2 || inBar === 6) noise(t, 0.12, 0.1 * k, 4500, 3000, 'bandpass', 0.8, bus);
-      if (inBar % 2 === 1) hat(0.05);
-      break;
-    case 'drive':
-      if (inBar % 2 === 0) kick(0.5);
-      if (inBar === 2 || inBar === 6) snare(0.24);
-      if (inBar % 2 === 1) hat(0.09);
-      break;
-    case 'party':
-      if (inBar === 0 || inBar === 4) kick(0.42);
-      if (inBar === 2 || inBar === 6) snare(0.2);
-      if (inBar % 2 === 1) hat(0.07);
-      break;
+  // 3. Lead melody with true multi-step sustain support
+  const phrase = tune.melody[Math.floor(bar / 2) % tune.melody.length];
+  const pIdx = (bar % 2) * STEPS_PER_BAR + inBar;
+  const m = phrase[pIdx];
+  if (m > -90) {
+    let hold = 1;
+    while (pIdx + hold < phrase.length && phrase[pIdx + hold] === H) hold++;
+    const n = tune.baseMidi + m + shift;
+    voiceLead(tune.lead, hz(n), tNote, sd * (hold * 0.94 + 0.12), tune.leadVol * k, tune.bell);
   }
-  // final lap: extra hi-hat on the off-subdivision for urgency
-  if (tempoMult > 1.05) noise(t + sd * 0.5, 0.02, 0.06 * k, 8000, 8000, 'highpass', 0.7, bus);
+
+  // 4. Layered groove drums + bar-4 fills
+  scheduleDrums(tune.drums, inBar, bar, tNote, k);
 }
 
 function musicTick(): void {
-  if (!ctx || !musicOn || !musicDest) return;
+  if (!ctx || !musicOn || !musicDry) return;
   const tune = TUNES[tuneIdx];
-  const total = tune.bars * STEPS_PER_BAR;
+  const bars = tune.melody.length * 2;
+  const total = bars * STEPS_PER_BAR;
   const now = ctx.currentTime;
-  // Hidden tabs throttle timers to ~1 Hz, so look further ahead then.
-  const ahead = typeof document !== 'undefined' && document.hidden ? 1.4 : 0.3;
+  const ahead = typeof document !== 'undefined' && document.hidden ? 1.2 : 0.26;
   let sd = stepDur(tune);
   if (nextStepTime < now - 0.1) {
-    // Woke up late (throttled timer, context was suspended): skip the missed steps
-    // instead of playing a burst, but keep our place in the tune.
     const missed = Math.ceil((now - nextStepTime) / sd);
     stepIdx = (stepIdx + missed) % total;
     nextStepTime += missed * sd;
   }
-  let guard = 24;
+  let guard = 32;
   while (nextStepTime < now + ahead && guard-- > 0) {
-    sd = stepDur(tune); // tempo changes land on the next step boundary
+    sd = stepDur(tune);
     if (nextStepTime >= now) scheduleStep(tune, stepIdx, nextStepTime, sd);
     nextStepTime += sd;
     stepIdx = (stepIdx + 1) % total;
@@ -614,11 +901,37 @@ function musicTick(): void {
 
 function startMusic(): void {
   if (!ctx || !musicBus || musicTimer !== null) return;
-  musicSess = ctx.createGain();
-  musicSess.gain.value = 1;
-  musicSess.connect(musicBus);
-  musicDest = musicSess;
-  nextStepTime = ctx.currentTime + 0.1;
+  const sess = ctx.createGain();
+  sess.gain.value = 1;
+  sess.connect(musicBus);
+
+  const dry = ctx.createGain();
+  dry.gain.value = 1;
+  dry.connect(sess);
+
+  // Warm tempo-friendly slapback echo bus for melodic richness & spatial polish.
+  const fxIn = ctx.createGain();
+  fxIn.gain.value = 1;
+  const dly = ctx.createDelay(0.6);
+  dly.delayTime.value = 0.21;
+  const dlyLP = ctx.createBiquadFilter();
+  dlyLP.type = 'lowpass';
+  dlyLP.frequency.value = 2300;
+  const fb = ctx.createGain();
+  fb.gain.value = 0.22;
+  const wet = ctx.createGain();
+  wet.gain.value = 0.24;
+
+  fxIn.connect(dly).connect(dlyLP).connect(wet).connect(sess);
+  dlyLP.connect(fb).connect(dly);
+
+  musicSess = sess;
+  musicDry = dry;
+  musicFx = fxIn;
+  musicCleanup = () => {
+    [fxIn, dly, dlyLP, fb, wet, dry, sess].forEach((n) => { try { n.disconnect(); } catch { /* ignore */ } });
+  };
+  nextStepTime = ctx.currentTime + 0.08;
   stepIdx = 0;
   musicTick();
   musicTimer = setInterval(musicTick, MUSIC_TICK_MS);
@@ -627,12 +940,14 @@ function startMusic(): void {
 function stopMusic(): void {
   if (musicTimer !== null) { clearInterval(musicTimer); musicTimer = null; }
   const s = musicSess;
+  const clean = musicCleanup;
   musicSess = null;
-  musicDest = null;
+  musicDry = null;
+  musicFx = null;
+  musicCleanup = null;
   if (s && ctx) {
-    // Cut already-scheduled notes (up to ~0.3 s ahead) with a quick fade, then free the node.
-    s.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
-    setTimeout(() => { try { s.disconnect(); } catch { /* ignore */ } }, 1800);
+    s.gain.setTargetAtTime(0, ctx.currentTime, 0.025);
+    setTimeout(() => { if (clean) clean(); }, 1200);
   }
 }
 
