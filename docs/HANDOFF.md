@@ -1,5 +1,21 @@
 # Handoff
 
+## 2026-12-11: branch `wip-track-geometry` (v0.4.1 candidate)
+
+- **Live:** v0.4.0 at https://crunch.parbs.online (12 racers, 5 tracks, battle mode). main = v0.4.0.
+- **Branch `wip-track-geometry`** (pushed, not merged) holds a geometry and collision fix pass that sat uncommitted on this PC from 2026-12-03 until it was saved on 2026-12-11:
+  - Road, curb and wall meshes no longer fold over themselves on tight bends; bridge crossings are separated (`src/render/trackMesh.ts`, control points in `src/sim/tracks.ts`).
+  - Wall collision now sits at the visible wall: `SHOULDER.wall` is 0.15 m (was 1.2 m, so karts stopped short of it or seemed to clip). The bounce off a wall is a little softer and turns the kart along the wall more when it hits head-on (`src/sim/kart.ts`).
+  - Nearest-segment lookup penalises height differences more, so a kart under a bridge isn't snapped onto it (`src/sim/track.ts`).
+  - Night headlight cones point forward (they pointed backwards) (`src/render/models.ts`).
+  - Props, world and a big sfx rework (`src/render/props.ts`, `world.ts`, `src/audio/sfx.ts`). **The sfx have not been heard by anyone.**
+  - Medal times re-measured for the changed tracks (Freezer Aisle is now much longer: gold 108 s, was 92).
+  - New `tests/geometry.test.ts` (11): every track, mirrored too, stays above the ground, has no wall folds and no bad crossings, and karts stay inside the walls.
+- Checked 2026-12-11: `npm run typecheck`, `npm test` (74) and `npm run build` pass. Headless race shots of all five tracks (overhead + chase cam behind a CPU) look right: no folds, bridges read correctly, diner headlights forward. Not driven by hand, sound not heard.
+- **To release:** merge the branch, then `npm run ship` (patch). No message changes, so `PROTOCOL_VERSION` stays.
+
+## Older: end of the v0.3 session
+
 This is the state as of **2026-11-29, end of the v0.3 work session**. It is written for whoever picks the project up next. README.md covers running it, ROADMAP.md the plan and decisions, and docs/hosting.md the server.
 
 ## Where it stands
