@@ -73,14 +73,16 @@ export function verifyRun(c: RunClaim): string | null {
   let prevS = 0;
   let cum = 0; // distance raced since the start line (negative before it)
   let jumps = 0;
+  let jumpGain = 0;
   let finishedAt = -1;
   const dist = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const x = g.f[i * 4], y = g.f[i * 4 + 1], z = g.f[i * 4 + 2];
     const loc = track.locate(x, z, hint, y);
     hint = loc.i;
-    const reach = loc.half + SHOULDER[loc.edge] + 3;
-    if (Math.abs(loc.lat) > reach) return 'off the track';
+    // Past a drop-off the kart falls before it respawns, so frames below the road level are not held to the road's width.
+    const reach = loc.half + SHOULDER[loc.edge] + (loc.edge === 'kill' ? 8 : 3);
+    if (Math.abs(loc.lat) > reach && y > loc.y - 0.5) return 'off the track';
     if (i === 0) {
       prevS = loc.s > L / 2 ? loc.s - L : loc.s;
       cum = prevS;
@@ -94,7 +96,9 @@ export function verifyRun(c: RunClaim): string | null {
     prevS += ds;
     if (d > stepMax) {
       // Only a respawn after a fall may jump, and it always sets you back.
-      if (++jumps > MAX_JUMPS || d > MAX_JUMP || ds > 3) return 'jumps in the ghost';
+      // (Where a respawn lands can read a few metres ahead of where the fall started on a bend, so small gains are tolerated.)
+      jumpGain += Math.max(0, ds);
+      if (++jumps > MAX_JUMPS || d > MAX_JUMP || ds > 20 || jumpGain > 45) return 'jumps in the ghost';
       dist[i] = 0;
     } else {
       dist[i] = d;
