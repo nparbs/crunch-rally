@@ -301,7 +301,7 @@ export class Race {
     r.lastReport = this.time;
   }
 
-  /** A player's page fired a drift boost or CTR chain boost; it charges their ability. */
+  /** A player's page fired a drift boost or chain boost; it charges their ability. */
   driftBoost(id: string, tier: number): void {
     const r = this.racer(id);
     if (r && tier >= 1 && tier <= 3) r.meter = Math.min(1, r.meter + METER_DRIFT[tier]);

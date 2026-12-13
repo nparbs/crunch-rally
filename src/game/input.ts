@@ -12,7 +12,7 @@ export interface Controls extends Input {
   itemUp: boolean; // item key/button was released this frame
   lookBack: boolean; // held
   ability: boolean;
-  boostTap: boolean; // CTR chain boost tap while drifting
+  boostTap: boolean; // chain boost tap while drifting
   emote: number; // -1 or an emote index pressed this frame
   pause: boolean;
 }

@@ -309,7 +309,7 @@ body:not(.touchui) .tb-back { display: none; }
   .hud .tbest { top: 56px; font-size: 13px; }
 }
 
-/* ---------- v0.4+ Mario Kart / CTR Arcade HUD ---------- */
+/* ---------- v0.4+ Arcade HUD ---------- */
 .hud .sprinkles {
   left: max(14px, env(safe-area-inset-left)); bottom: 86px; font-size: 22px; padding: 4px 12px;
   background: rgba(42, 26, 16, .68); border: 3px solid var(--ink); border-radius: 12px; color: #fff;

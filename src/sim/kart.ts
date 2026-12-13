@@ -14,7 +14,7 @@ export interface Input {
   throttle: number; // -1 brake/reverse .. 1 gas
   steer: number; // -1 left .. 1 right
   drift: boolean; // held
-  boostTap?: boolean; // edge-triggered CTR drift-boost chain tap
+  boostTap?: boolean; // edge-triggered drift-boost chain tap
 }
 
 export const NO_INPUT: Input = { throttle: 0, steer: 0, drift: false };
@@ -96,7 +96,7 @@ export interface Kart {
   mul: number; // top-speed multiplier (CPU skill and catch-up)
   speedMul: number; // speed class multiplier (mild / crispy / extra)
   fireLevel: 0 | 1 | 2 | 3; // 0 none, 1 Flame, 2 Super Flame, 3 Hyper Flame (blue fire)
-  driftChain: number; // 0..3 CTR chain boosts fired in the current drift
+  driftChain: number; // 0..3 chain boosts fired in the current drift
   sprinkles: number; // 0..10 Crunch Sprinkles held
   trickT: number; // midair trick flip animation timer
   toppings: number; // remaining toppings in Topping Battle mode
@@ -108,7 +108,7 @@ export interface Kart {
 
 export type KartEvent =
   | { k: 'mt'; tier: number } // drift boost fired
-  | { k: 'chain'; tier: number; chain: number; perfect: boolean; fire: number } // CTR chain boost
+  | { k: 'chain'; tier: number; chain: number; perfect: boolean; fire: number } // chain boost
   | { k: 'tier'; tier: number } // sparks changed color
   | { k: 'hop' }
   | { k: 'land' }
@@ -183,7 +183,7 @@ export function tickTimers(k: Kart, dt: number): void {
   if (k.boostT <= 0) k.fireLevel = 0;
 }
 
-/** Grant or stack CTR-style boost reserve + fire tier. */
+/** Grant or stack chain boost reserve + fire tier. */
 export function grantBoost(k: Kart, dur: number, level: 1 | 2 | 3, stack = true): void {
   if (stack && k.boostT > 0) {
     k.boostT = Math.min(6.0, k.boostT + dur * 0.72);
@@ -196,7 +196,7 @@ export function grantBoost(k: Kart, dur: number, level: 1 | 2 | 3, stack = true)
   if (k.boostT <= dur + 0.01 && k.fireLevel === level) k.boostMul = FIRE_MUL[k.fireLevel];
 }
 
-/** Shared acceleration, turning, hop, drift, CTR chain-tap, and slip integration. */
+/** Shared acceleration, turning, hop, drift, chain-tap, and slip integration. */
 function stepMotion(k: Kart, inp: Input, dt: number, offroad: boolean, surf: SurfacePhysics, ev: KartEvent[]): void {
   const st = statsFor(k.char);
   const spinning = k.spinT > 0;
@@ -240,7 +240,7 @@ function stepMotion(k: Kart, inp: Input, dt: number, offroad: boolean, surf: Sur
   }
   if (spinning) k.speed = approach(k.speed, 0, 22 * surf.spinDrag * dt);
 
-  // Hop, tricks, and dual-mode drifting (MK release + CTR chain tap).
+  // Hop, tricks, and dual-mode drifting (release boost + chain tap).
   const pressed = inp.drift && !k.driftHeld;
   k.driftHeld = inp.drift;
   if (pressed && k.rampAir && !k.trick && k.air) {

@@ -186,7 +186,7 @@ function showTitle(): void {
         <button class="btn" id="create">🌐 Create Online Room</button>
         <div class="row"><input class="field code-in grow" id="code" maxlength="4" placeholder="CODE" value="${esc(code.toUpperCase())}" /><button class="btn alt" id="join">Join</button></div>
         <div class="err">${esc(titleError)}</div>
-        <div class="panel keys">${isTouch() ? 'Drag on the left to steer. Hold <b>GAS</b> to drive (rev into the green zone on countdown!). Hold <b>DRIFT</b> while turning; tap <b>TURBO!</b> when sparks glow to chain boosts, or release for a mini-turbo.' : '<kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> / <kbd>WASD</kbd> drive · <kbd>Space</kbd> hop & drift · <kbd>Shift</kbd> / <kbd>F</kbd> CTR chain boost while drifting · <kbd>E</kbd> item (hold to shield) · <kbd>Q</kbd> ability · <kbd>B</kbd> rear view'}</div>
+        <div class="panel keys">${isTouch() ? 'Drag on the left to steer. Hold <b>GAS</b> to drive (rev into the green zone on countdown!). Hold <b>DRIFT</b> while turning; tap <b>TURBO!</b> when sparks glow to chain boosts, or release for a mini-turbo.' : '<kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> / <kbd>WASD</kbd> drive · <kbd>Space</kbd> hop & drift · <kbd>Shift</kbd> / <kbd>F</kbd> chain boost while drifting · <kbd>E</kbd> item (hold to shield) · <kbd>Q</kbd> ability · <kbd>B</kbd> rear view'}</div>
         <div class="foot"><a href="#" id="settings">Settings</a> · v${__APP_VERSION__} · <a href="https://github.com/nparbs/crunch-rally" target="_blank" rel="noopener">source</a></div>
       </div>
     </div>`;
@@ -1078,7 +1078,7 @@ function updateHud(dt: number): void {
   hud.sprinkles.classList.toggle('max', sp >= 10);
   hud.sprinkles.innerHTML = sp >= 10 ? '✦ 10 <small>EXTRA CRISPY!</small>' : `✦ ${sp}/10`;
 
-  // CTR Turbo + Speedometer HUD.
+  // Chain Turbo + Speedometer HUD.
   const kmh = Math.round(Math.abs(k.speed) * 4.5);
   hud.turboSpd.innerHTML = `${kmh}<small>KM/H</small>`;
   const fl = k.boostT > 0 ? Math.max(1, k.fireLevel) : 0;

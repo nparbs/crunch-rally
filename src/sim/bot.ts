@@ -16,7 +16,7 @@ export interface Brain {
   itemWait: number;
   abilityWait: number;
   sloppy: number; // steering noise
-  chainCap: boolean; // hard CPUs occasionally do CTR chain taps
+  chainCap: boolean; // hard CPUs occasionally do chain taps
 }
 
 export type CpuLevel = 'easy' | 'normal' | 'hard';
