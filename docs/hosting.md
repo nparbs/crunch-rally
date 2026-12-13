@@ -11,7 +11,15 @@ player ──https──> Cloudflare ──tunnel──> cloudflared (Scrap Riot
 
 ## What it stores
 
-Nothing. Rooms live in memory and disappear a minute after the last player leaves. There is no database or volume, and the container runs read-only. Solo races run entirely in the browser and never touch the server.
+Rooms live in memory and disappear a minute after the last player leaves. Solo races run entirely in the browser.
+
+Leaderboard times are the one thing it keeps: a SQLite file at `/data/crunch.db` (Docker volume `crunch-data`, set by `DATA_DIR`). The container is still read-only apart from that volume. The server creates the file and folder on first start, and writes a consistent copy to `/data/backups/crunch-YYYY-MM-DD.db` once a day (it keeps 7). Those copies sit on the same volume, so also copy them off it, for example a nightly cron on the VM:
+
+```sh
+sg docker -c "docker cp \$(docker compose -f ~/crunch-rally/docker-compose.yml ps -q crunch):/data/backups ~/backups/crunch-rally/"
+```
+
+The HTTP API (all JSON): `GET /api/board?b=<board>&pid=<id>`, `GET /api/ghost?b=<board>&rank=<1-20>`, `POST /api/run`. Rate limits are per client IP (`CLIENT_IP_HEADER`, which the tunnel sets); `API_WRITE_BURST` changes how many runs one address can post in a burst (default 8, then one every 20 s).
 
 ## First-time setup on the VM
 

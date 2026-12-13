@@ -89,7 +89,7 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse): void 
   });
 }
 
-const api = makeApi({ boards, allowedOrigins: ALLOWED, clientIp });
+const api = makeApi({ boards, allowedOrigins: ALLOWED, clientIp, writeBurst: Number(process.env.API_WRITE_BURST) || undefined });
 
 const server = http.createServer((req, res) => {
   if (api(req, res)) return;

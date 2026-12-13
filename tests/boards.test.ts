@@ -109,7 +109,7 @@ describe('rate limits and the http api', () => {
 
   it('serves boards, refuses oversized, non-JSON and cross-origin writes, and rate limits', async () => {
     const boards = new Boards(':memory:', () => NOW);
-    const api = makeApi({ boards, allowedOrigins: ['https://ok.example'], clientIp: () => '1.2.3.4' });
+    const api = makeApi({ boards, allowedOrigins: ['https://ok.example'], clientIp: () => '1.2.3.4', writeBurst: 5 });
     const srv = http.createServer((q, r) => (api(q, r) ? undefined : r.writeHead(404).end()));
     await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
     const port = (srv.address() as { port: number }).port;

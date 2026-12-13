@@ -5,10 +5,12 @@ import './ui/style.css';
 import { sfx, type SfxName } from './audio/sfx';
 import { RaceClient, type ClientEvent } from './game/raceClient';
 import { buzz, isTouch, mountTouch, readControls } from './game/input';
-import { GhostRecorder, ghostAt, type Ghost } from './game/ghost';
+import { GhostRecorder, ghostAt, parseGhost, type Ghost } from './game/ghost';
 import { Hints, type HintId } from './game/hints';
 import { MEDALS, MEDAL_ICON, MEDAL_TIMES, TRIAL_LAPS, medalFor, nextMedal } from './game/medals';
 import { Records } from './game/records';
+import { SPEED_LABEL, boardConditions, dailyBoard, dailyFor, dailyKey, trackBoard, untilNextDaily, type Daily } from './game/daily';
+import { getBoard, getGhost, sendRun, type BoardView, type SendResult } from './game/online';
 import { onPrefs, prefs } from './game/prefs';
 import { LocalLink, WsLink, hello, savedSession, type Link } from './net/link';
 import { EMOTES, type PlayerInfo, type RoomSettings, type ServerMsg } from './net/protocol';
@@ -151,6 +153,7 @@ addEventListener('keydown', unlockAudio);
 // ---- Title screen ---------------------------------------------------------------------------
 
 function showTitle(): void {
+  runCtx = null;
   screen = 'title';
   rc = null;
   results = null;
@@ -182,6 +185,10 @@ function showTitle(): void {
           <button class="btn go" id="solo">🏁 Single Race</button>
           <button class="btn" id="tt">⏱ Time Trial</button>
           <button class="btn battle" id="battle">🍒 Topping Battle</button>
+        </div>
+        <div class="mode-grid">
+          <button class="btn daily" id="daily">📅 Daily Challenge</button>
+          <button class="btn alt" id="boards">🏅 Leaderboards</button>
         </div>
         <button class="btn" id="create">🌐 Create Online Room</button>
         <div class="row"><input class="field code-in grow" id="code" maxlength="4" placeholder="CODE" value="${esc(code.toUpperCase())}" /><button class="btn alt" id="join">Join</button></div>
@@ -220,6 +227,8 @@ function showTitle(): void {
   ui.querySelector<HTMLButtonElement>('#solo')!.onclick = () => startLocal({ cup: false, mode: 'race', fill: true });
   ui.querySelector<HTMLButtonElement>('#tt')!.onclick = () => startLocal({ ...TRIAL_SETTINGS, mode: 'trial' });
   ui.querySelector<HTMLButtonElement>('#battle')!.onclick = () => startLocal({ track: ARENAS[0].id, mode: 'battle', cup: false, fill: true });
+  ui.querySelector<HTMLButtonElement>('#daily')!.onclick = () => showBoards(dailyBoard(dailyKey()));
+  ui.querySelector<HTMLButtonElement>('#boards')!.onclick = () => showBoards(trackBoard(TRACKS[0].id));
   ui.querySelector<HTMLButtonElement>('#create')!.onclick = () => connect(new WsLink(hello(name(), profile.char)));
   const codeIn = ui.querySelector<HTMLInputElement>('#code')!;
   const join = () => {
@@ -389,7 +398,7 @@ function showLobby(): void {
           ${battleOn ? '' : `<span style="margin-left:10px">Mirror</span> <button class="pill${mirrorOn ? ' on' : ''}" id="mirror" ${host ? '' : 'disabled'}>${mirrorOn ? 'On' : 'Off'}</button>`}
         </div>
         ${trialOn || battleOn
-          ? `<div class="setting">${battleOn ? '90s showdown · 3 toppings each' : `${TRIAL_LAPS} laps, alone on the track. Ghost <button class="pill${store.get('ghost') === '0' ? '' : ' on'}" id="ghost">${store.get('ghost') === '0' ? 'Off' : 'On'}</button>`}</div>`
+          ? `<div class="setting">${battleOn ? '90s showdown · 3 toppings each' : `${TRIAL_LAPS} laps, alone on the track. Ghost <button class="pill${store.get('ghost') === '0' ? '' : ' on'}" id="ghost">${store.get('ghost') === '0' ? 'Off' : 'On'}</button> Share times <button class="pill${store.get('share') === '0' ? '' : ' on'}" id="share">${store.get('share') === '0' ? 'Off' : 'On'}</button>`}</div>`
           : `<div class="setting">Laps ${[1, 2, 3, 4, 5].map((n) => `<button class="pill${n === s.laps ? ' on' : ''}" data-l="${n}" ${host ? '' : 'disabled'}>${n}</button>`).join('')}
             ${solo ? '' : `<span style="margin-left:12px">CPU racers</span> <button class="pill${s.fill ? ' on' : ''}" id="fill" ${host ? '' : 'disabled'}>${s.fill ? 'On' : 'Off'}</button>`}
           </div>`}
@@ -431,6 +440,12 @@ function showLobby(): void {
   if (ghostBtn)
     ghostBtn.onclick = () => {
       store.set('ghost', store.get('ghost') === '0' ? '1' : '0');
+      showLobby();
+    };
+  const shareBtn = ui.querySelector<HTMLButtonElement>('#share');
+  if (shareBtn)
+    shareBtn.onclick = () => {
+      store.set('share', store.get('share') === '0' ? '1' : '0');
       showLobby();
     };
   ui.querySelectorAll<HTMLButtonElement>('[data-l]').forEach((b) => (b.onclick = () => send({ laps: Number(b.dataset.l) })));
@@ -530,7 +545,7 @@ function startRace(
   rc = new RaceClient(track, laps, entrants, room.you, (m) => link?.send(m), onRaceEvent, resume, { speed, mirror, mode });
   world.setupRace(rc);
   if (mode === 'trial' && !resume) {
-    const ghost = store.get('ghost') === '0' ? null : records.ghost(track);
+    const ghost = runCtx ? runCtx.ghost : store.get('ghost') === '0' ? null : records.ghost(track);
     trial = { track, rec: new GhostRecorder(track, myChar()), ghost, splits: [], prev: null };
     world.setGhost(ghost?.char ?? null);
   }
@@ -570,7 +585,8 @@ function startRace(
   };
   if (trial) {
     const r = records.get(track), m = records.medal(track);
-    hud.tbest.innerHTML = `${r ? `${m ? MEDAL_ICON[m] + ' ' : ''}BEST ${fmtTime(r.best)}` : 'FIRST TRY'}${trial.ghost ? ' · GHOST' : ''} <span class="gdelta"></span>`;
+    if (runCtx?.daily) hud.tbest.innerHTML = `DAILY · ${esc(conditionsText(runCtx.daily))}${trial.ghost ? ' · GHOST' : ''} <span class="gdelta"></span>`;
+    else hud.tbest.innerHTML = `${r ? `${m ? MEDAL_ICON[m] + ' ' : ''}BEST ${fmtTime(r.best)}` : 'FIRST TRY'}${trial.ghost ? ' · GHOST' : ''} <span class="gdelta"></span>`;
   }
   q('#pause').onclick = togglePause;
   drawMapBase();
@@ -788,12 +804,50 @@ function showResults(): void {
   podiumTimer = setTimeout(showTable, 6000);
 }
 
+/** A time trial that belongs to a leaderboard (a daily, or a track run against a downloaded ghost), kept while "Try again" repeats it. */
+let runCtx: { board: string; daily: Daily | null; ghost: Ghost | null } | null = null;
+
+const conditionsText = (d: Daily) => `${SPEED_LABEL[d.speed]}${d.mirror ? ' · Mirror' : ''}`;
+
+/** Standard conditions are what the track leaderboards accept: Crispy, no mirror, 3 laps. */
+function standardRun(): boolean {
+  const s = room?.settings;
+  return (s?.speed ?? 'crispy') === 'crispy' && !s?.mirror && (s?.laps ?? TRIAL_LAPS) === TRIAL_LAPS;
+}
+
+const myName = () => profile.name.trim() || 'Racer';
+
+/** Send a finished run (if it beats what this browser already sent) and write the rank into `el`. */
+async function postRun(board: string, time: number, ghost: Ghost, el: HTMLElement | null): Promise<void> {
+  if (!el) return;
+  if (store.get('share') === '0') {
+    el.textContent = 'Sharing is off, so this time stays on this device.';
+    return;
+  }
+  const sent = Number(store.get('sub.' + board));
+  let res: SendResult | null = null;
+  if (!(sent > 0) || time < sent) {
+    el.textContent = 'Posting your time…';
+    res = await sendRun(board, myName(), time, ghost);
+    if (res?.ok) store.set('sub.' + board, String(res.time));
+  }
+  let text = '';
+  if (res?.ok) text = `Online: rank ${res.rank} of ${res.total}${res.improved ? '' : ` (your best there is ${fmtTime(res.time)})`}`;
+  else if (res) text = `Not posted: ${res.error}`;
+  else {
+    const v = await getBoard(board);
+    text = v ? (v.me ? `Online: rank ${v.me.rank} of ${v.total}` : 'Not on the board yet.') : 'Offline: this time was not posted.';
+  }
+  if (el.isConnected) el.textContent = text;
+}
+
 /** The end of a time trial: time, medal, best-time news, lap splits and the medal targets. */
 function showTrialResults(): void {
   const t = trial;
   if (!t || !results || !room || ui.querySelector('.overlay.res')) return;
   const mine = results.find((r) => r.id === room!.you);
   const time = mine?.time ?? null;
+  const daily = runCtx?.daily ?? null;
   const laps: number[] = [];
   if (time && t.splits.length === TRIAL_LAPS - 1) {
     let prev = 0;
@@ -802,38 +856,160 @@ function showTrialResults(): void {
       prev = sp;
     }
   }
-  const sub = time ? records.submit(t.track, time, laps, t.rec.finish(time)) : null;
-  const rec = records.get(t.track);
+  const ghost = time ? t.rec.finish(time) : null;
+  // A daily has its own best and ghost (its conditions differ from the track's), and no medals.
+  let dailyOld: number | null = null;
+  if (daily && time && ghost) {
+    const g = parseGhost(store.get('dailyghost')) as (Ghost & { d?: string }) | null;
+    dailyOld = g && g.d === daily.key ? g.time : null;
+    if (dailyOld === null || time < dailyOld) store.set('dailyghost', JSON.stringify({ ...ghost, d: daily.key }));
+  }
+  const sub = time && !daily ? records.submit(t.track, time, laps, ghost) : null;
+  const rec = daily ? null : records.get(t.track);
   const goals = MEDAL_TIMES[t.track];
-  const got = time ? medalFor(t.track, time) : null;
-  const next = nextMedal(t.track, time);
+  const got = time && !daily ? medalFor(t.track, time) : null;
+  const next = daily ? null : nextMedal(t.track, time);
   const bestLap = laps.length ? Math.min(...laps) : 0;
-  const news = !time ? '' : sub?.newBest
-    ? `NEW BEST!${sub.previous ? ` <small>${(sub.previous - time).toFixed(2)} s faster</small>` : ''}`
-    : `<small>${(time - (rec?.best ?? time)).toFixed(2)} s off your best ${fmtTime(rec?.best ?? time)}</small>`;
+  const best = daily ? Math.min(time ?? Infinity, dailyOld ?? Infinity) : rec?.best ?? time ?? 0;
+  const isBest = daily ? !!time && (dailyOld === null || time < dailyOld) : !!sub?.newBest;
+  const prevBest = daily ? dailyOld : sub?.previous ?? null;
+  const news = !time ? '' : isBest
+    ? `NEW BEST!${prevBest ? ` <small>${(prevBest - time).toFixed(2)} s faster</small>` : ''}`
+    : `<small>${(time - best).toFixed(2)} s off your best ${fmtTime(best)}</small>`;
+  const board = daily ? dailyBoard(daily.key) : runCtx?.board ?? (standardRun() ? trackBoard(t.track) : null);
   const el = document.createElement('div');
   el.className = 'overlay res';
-  el.innerHTML = `<div class="panel trialres"><h2>Time trial: ${esc(trackById(t.track).name)}</h2>
+  el.innerHTML = `<div class="panel trialres"><h2>${daily ? `Daily: ${esc(trackById(t.track).name)}` : `Time trial: ${esc(trackById(t.track).name)}`}</h2>
     <div class="tr-top">
-      <div class="medal-big ${got ?? 'none'}">${got ? MEDAL_ICON[got] : '·'}</div>
+      <div class="medal-big ${got ?? 'none'}">${daily ? '📅' : got ? MEDAL_ICON[got] : '·'}</div>
       <div><div class="tr-time">${time ? fmtTime(time) : '—'}</div><div class="tr-news">${news}</div>
-      <div class="tr-next">${got === 'gold' ? 'Gold! Beat your own ghost next.' : next ? `Next: ${MEDAL_ICON[next.medal]} ${next.medal} at ${fmtTime(next.time)}${time ? ` (${(time - next.time).toFixed(2)} s to find)` : ''}` : ''}</div></div>
+      <div class="tr-next">${daily ? esc(conditionsText(daily)) : got === 'gold' ? 'Gold! Beat your own ghost next.' : next ? `Next: ${MEDAL_ICON[next.medal]} ${next.medal} at ${fmtTime(next.time)}${time ? ` (${(time - next.time).toFixed(2)} s to find)` : ''}` : ''}</div>
+      <div class="tr-online" id="online"></div></div>
     </div>
     <div class="res-wrap">
       <table class="results">${laps.map((l, i) => `<tr class="${l === bestLap ? 'me' : ''}"><td>Lap ${i + 1}</td><td class="t">${fmtTime(l)}${l === bestLap ? ' ★' : ''}</td></tr>`).join('')}
         ${rec ? `<tr><td>Best lap ever</td><td class="t">${fmtTime(rec.bestLap)}</td></tr>` : ''}</table>
-      <table class="results medals">${[...MEDALS].reverse().map((m) => `<tr class="${got === m ? 'me' : ''}${time && time <= goals[m] ? '' : ' miss'}"><td>${MEDAL_ICON[m]} ${m}</td><td class="t">${fmtTime(goals[m])}</td></tr>`).join('')}</table>
+      ${daily ? '' : `<table class="results medals">${[...MEDALS].reverse().map((m) => `<tr class="${got === m ? 'me' : ''}${time && time <= goals[m] ? '' : ' miss'}"><td>${MEDAL_ICON[m]} ${m}</td><td class="t">${fmtTime(goals[m])}</td></tr>`).join('')}</table>`}
     </div>
-    <div class="lobby-actions"><button class="btn alt" id="cont">Lobby</button><button class="btn go" id="again">Try again</button></div></div>`;
+    <div class="lobby-actions"><button class="btn alt" id="cont">${board && (runCtx || daily) ? 'Leaderboard' : 'Lobby'}</button>${board && !runCtx ? '<button class="btn alt" id="lb">🏅</button>' : ''}<button class="btn go" id="again">Try again</button></div></div>`;
   ui.appendChild(el);
-  if (sub?.medalUp) sfx.play('podium');
-  el.querySelector<HTMLButtonElement>('#cont')!.onclick = toLobby;
+  if (sub?.medalUp || (daily && isBest)) sfx.play('podium');
+  const toBoard = () => {
+    leave();
+    showBoards(board!);
+  };
+  el.querySelector<HTMLButtonElement>('#cont')!.onclick = board && (runCtx || daily) ? toBoard : toLobby;
+  const lb = el.querySelector<HTMLButtonElement>('#lb');
+  if (lb) lb.onclick = toBoard;
   const go = el.querySelector<HTMLButtonElement>('#again')!;
   go.onclick = () => {
     go.disabled = true;
     link?.send({ t: 'start' });
     if (link instanceof LocalLink) link.flush();
   };
+  if (time && ghost && board) void postRun(board, time, ghost, el.querySelector<HTMLElement>('#online'));
+}
+
+// ---- Leaderboards -----------------------------------------------------------------------------
+
+let boardSeq = 0;
+
+function fmtLeft(ms: number): string {
+  const m = Math.max(0, Math.floor(ms / 60000));
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
+}
+
+/** The leaderboard screen: today's daily and one tab per track. Top 20, your rank, and a ghost to race from each row. */
+function showBoards(board: string): void {
+  const seq = ++boardSeq;
+  screen = 'title';
+  runCtx = null;
+  rc = null;
+  document.body.classList.remove('racing');
+  const todayKey = dailyKey();
+  const isDaily = board.startsWith('d:');
+  const d = isDaily ? dailyFor(board.slice(2)) : null;
+  const trackId = d ? d.track : board.slice(2);
+  const tdef = trackById(trackId);
+  const tabs = [
+    `<button class="pill${isDaily ? ' on' : ''}" data-b="${dailyBoard(todayKey)}">📅 Daily</button>`,
+    ...TRACKS.map((t) => `<button class="pill${!isDaily && t.id === trackId ? ' on' : ''}" data-b="${trackBoard(t.id)}">${esc(t.name)}</button>`),
+  ].join('');
+  const info = d
+    ? `<b>${esc(tdef.name)}</b> · ${esc(charById(d.char).name)} · ${esc(conditionsText(d))} · ${TRIAL_LAPS} laps<br><small>Same for everyone today. A new one in ${fmtLeft(untilNextDaily())} (UTC midnight).</small>`
+    : `<b>${esc(tdef.name)}</b> · ${TRIAL_LAPS} laps · Crispy, no mirror · any racer<br><small>Your fastest time is posted by itself (switch it off in the time trial lobby).</small>`;
+  ui.innerHTML = `<div class="screen boards"><div class="panel">
+      <h2 class="logo" style="font-size:30px">LEADERBOARDS</h2>
+      <div class="tabs">${tabs}</div>
+      <div class="bd-info">${info}</div>
+      <div class="bd-list"><p class="bd-msg">Loading…</p></div>
+      <div class="bd-note err"></div>
+      <div class="lobby-actions"><button class="btn alt" id="bback">Back</button><button class="btn go" id="bstart">${d ? 'Start daily run' : 'Start time trial'}</button></div>
+    </div></div>`;
+  const note = (msg: string) => {
+    const n = ui.querySelector('.bd-note');
+    if (n) n.textContent = msg;
+  };
+  ui.querySelectorAll<HTMLButtonElement>('.tabs [data-b]').forEach((b) => (b.onclick = () => showBoards(b.dataset.b!)));
+  ui.querySelector<HTMLButtonElement>('#bback')!.onclick = showTitle;
+  ui.querySelector<HTMLButtonElement>('#bstart')!.onclick = () => void startBoardRun(board, 0, note);
+  void (async () => {
+    await syncOldBest(board);
+    const v = await getBoard(board);
+    if (seq !== boardSeq || screen !== 'title') return;
+    const list = ui.querySelector('.bd-list');
+    if (!list) return;
+    list.innerHTML = boardHtml(v);
+    list.querySelectorAll<HTMLButtonElement>('[data-r]').forEach((b) => (b.onclick = () => void startBoardRun(board, Number(b.dataset.r), note)));
+  })();
+}
+
+function boardHtml(v: BoardView | null): string {
+  if (!v) return `<p class="bd-msg">Can't reach the leaderboard right now.</p>`;
+  if (!v.top.length) return `<p class="bd-msg">No times yet. Be the first!</p>`;
+  const row = (r: BoardView['top'][number]) =>
+    `<tr class="${r.you ? 'me' : ''}"><td>${r.rank}</td><td><span class="dot" style="background:${hex(charById(r.char).color)}"></span>${esc(r.name)}</td><td class="t">${fmtTime(r.time)}</td><td>${r.ghost ? `<button class="pill gh" data-r="${r.rank}" title="Race this ghost">👻</button>` : ''}</td></tr>`;
+  const outside = v.me && !v.top.some((r) => r.you);
+  return `<div class="bd-scroll"><table class="results">${v.top.map(row).join('')}${outside ? `<tr class="gap"><td colspan="4">…</td></tr>${row(v.me!)}` : ''}</table></div>
+    <p class="bd-msg">${v.me ? `You: rank ${v.me.rank} of ${v.total}` : `${v.total} racer${v.total === 1 ? '' : 's'} so far`}</p>`;
+}
+
+/** A best time from before the leaderboards existed is sent once, the first time a track's board is opened. */
+async function syncOldBest(board: string): Promise<void> {
+  if (!board.startsWith('t:') || store.get('share') === '0' || store.get('sub.' + board)) return;
+  const g = records.ghost(board.slice(2));
+  if (!g) return;
+  store.set('sub.' + board, String(g.time)); // one try only; the server may refuse a non-standard run
+  await sendRun(board, myName(), g.time, g);
+}
+
+/** Start a time trial for a board: the daily's fixed racer and conditions, or the standard ones. `rank` > 0 races that run's ghost. */
+async function startBoardRun(board: string, rank: number, note: (m: string) => void): Promise<void> {
+  const cond = boardConditions(board);
+  if (!cond) return;
+  const daily = board.startsWith('d:') ? dailyFor(board.slice(2)) : null;
+  let ghost: Ghost | null = null;
+  if (rank > 0) {
+    note('Loading the ghost…');
+    ghost = await getGhost(board, rank);
+    if (!ghost) {
+      note('That ghost is not available.');
+      return;
+    }
+  } else if (daily) {
+    const g = parseGhost(store.get('dailyghost')) as (Ghost & { d?: string }) | null;
+    ghost = g && g.d === daily.key && store.get('ghost') !== '0' ? g : null;
+  } else if (store.get('ghost') !== '0') {
+    ghost = records.ghost(cond.track);
+  }
+  if (screen !== 'title') return;
+  runCtx = { board, daily, ghost };
+  store.set('trial', '1');
+  const l = new LocalLink(myName(), daily ? daily.char : profile.char);
+  connect(l);
+  l.send({ t: 'settings', settings: { track: cond.track, laps: cond.laps, fill: false, cpu: 'normal', cup: false, mode: 'trial', speed: cond.speed, mirror: cond.mirror } });
+  l.send({ t: 'start' });
+  l.flush();
 }
 
 // ---- First-race hints -----------------------------------------------------------------------

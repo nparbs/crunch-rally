@@ -34,12 +34,14 @@ export interface ApiOptions {
   boards: Boards;
   allowedOrigins: string[];
   clientIp: (req: http.IncomingMessage) => string;
+  /** Runs one address may send in a burst (default 8); then one every 20 s. */
+  writeBurst?: number;
 }
 
 export function makeApi(o: ApiOptions) {
-  // Reads: 60 at once, then 2 a second. Writes: 5 at once, then one every 20 s (a run takes over a minute anyway).
+  // Reads: 60 at once, then 2 a second. Writes: 8 at once, then one every 20 s (a run takes over a minute anyway).
   const reads = new Bucket(60, 2);
-  const writes = new Bucket(5, 1 / 20);
+  const writes = new Bucket(o.writeBurst ?? 8, 1 / 20);
   setInterval(() => (reads.sweep(), writes.sweep()), 60_000).unref();
 
   const json = (res: http.ServerResponse, code: number, body: unknown, extra: Record<string, string> = {}) => {

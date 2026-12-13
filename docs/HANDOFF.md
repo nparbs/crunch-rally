@@ -1,5 +1,61 @@
 # Handoff
 
+## 2026-12-13: branch `v0.5-daily` (ships as v0.5.0): dailies and leaderboards
+
+Cut from main (v0.4.1). Not merged, not shipped. `package.json` is still 0.4.1.
+
+### What was built
+
+| Area | What | Where |
+| --- | --- | --- |
+| Daily challenge | One track, racer, speed class (mild/crispy/extra) and mirror setting per UTC day, chosen from a hash of the date, the same for everyone. Never the same track two days running (walked from a fixed start date so every day has one answer). Played as a time trial in a local room (no room messages), with the racer forced. Your best daily run and ghost are kept in the browser (`crunch.dailyghost`) | `src/game/daily.ts`, `startBoardRun()` in `src/main.ts` |
+| Boards | `t:<track>` (standard conditions: Crispy, no mirror, 3 laps, any racer) and `d:<date>` (the daily's conditions and racer). One row per player id, best time kept | `server/boards.ts` |
+| Storage | SQLite via `node:sqlite` (Node 22.5+; the Dockerfile is Node 24, local is 26). File `$DATA_DIR/crunch.db` (default `./data`, `/data` in Docker). The server makes the folder and file on first start. WAL mode. Only the top 20 per board keep their ghost, a board holds at most 1000 rows, daily boards older than 60 days are deleted. A backup copy is written daily to `$DATA_DIR/backups` (7 kept) | `server/boards.ts`, `backupIfDue()` in `server/index.ts` |
+| API | `GET /api/board`, `GET /api/ghost?rank=1..20`, `POST /api/run` | `server/api.ts` |
+| Screen | Title: **Daily Challenge** and **Leaderboards**. One screen with tabs (Daily + five tracks), top 20, your rank (a "you" row below the list if you are outside the top 20), a ghost button on each top-20 row, Start. Time trial results post the run and show "Online: rank N of M". A lobby switch "Share times" turns posting off. A best time from before this version is posted once when its track's board is opened | `showBoards()`, `postRun()`, `showTrialResults()` in `src/main.ts`, `src/game/online.ts` |
+| Player id | A random 24-hex id in `crunch.pid` is how the server knows which row is yours. No accounts. Clearing browser data means a new row | `src/game/online.ts` |
+
+`PROTOCOL_VERSION` is unchanged (3): the WebSocket room messages did not change, and the new API is separate and additive. Old pages simply don't have the new buttons.
+
+### Abuse limits (what and why)
+
+The page simulates its own kart, so the server cannot replay a run. Instead of trusting a bare time, every submission must include the ghost (position 20 times a second), and the server checks that the ghost is something the physics could produce (`src/game/verify.ts`):
+
+- **Time floor:** at least 20 s, at most 300 s, and not below the larger of the physics floor (track length over top speed times 2.4) and 80% of that track's gold medal time (scaled for the speed class). The gold share is what really bites; the physics floor is loose.
+- **Ghost shape:** right version, track, racer (the daily's racer is fixed) and time, finite numbers, frame count equal to time x 20 (plus or minus 1).
+- **Starts on pole** (within 4 m of grid slot 0), **stays on or beside the road** (road half-width plus the edge's shoulder plus 3 m), **never moves faster than 2.4x the racer's top speed** per frame, and **no 20 s stretch averages above 1.75x top speed**. These ratios were measured on CPU laps on every track at Crispy and Extra Crispy (peak about 2.0x and 20 s average about 1.55x, both on the Sushi Bar's belts), so real runs pass with room to spare.
+- **Real progress:** the ghost has to cover 3 laps of road distance in order and cross the finish within 0.4 s of the claimed time. A jump (a respawn after a fall) is allowed up to 12 times, 80 m each, and may never gain ground.
+- **Copies:** the same movements under a different player id are refused (hash of the frames).
+- **Request limits:** body at most 256 KB (checked by Content-Length and while streaming, 10 s to finish), JSON only, Origin must be in `ALLOWED_ORIGINS` for writes, board and daily ids are validated (the daily must be today or yesterday, UTC), writes per IP are a token bucket of 8 refilling one per 20 s, reads 60 then 2 a second. Names go through NFKC, `cleanName` (letters, digits, space and `_ . ' -`, 14 characters) and are escaped when drawn. Ghost bytes are only ever returned as JSON and re-parsed by the page.
+
+**This is an envelope, not anti-cheat.** Someone who reads the code can draw a ghost that fits it (a smooth, in-bounds path at believable speeds that finishes just above the floor), and tools that drive the real game with perfect inputs are indistinguishable from good players. What it stops: typing a time into the API, teleports, shortcuts across the map, wrong racer or conditions, replaying another player's ghost, and floods. If cheating shows up, the next steps are a row-delete script and tightening the gold share. There is no admin tool yet: to remove a row use `DELETE FROM runs WHERE board=? AND pid=?` in the DB file.
+
+### What the VM needs before shipping
+
+1. **A volume for `/data`.** `docker-compose.yml` now declares the named volume `crunch-data` mounted at `/data` and sets `DATA_DIR=/data`; `docker compose up -d --build` creates it, and the image creates `/data` owned by `node` so the read-only container can write there. Nothing to create by hand. Check after the first deploy: `docker compose exec crunch ls -la /data` shows `crunch.db` and a `backups` folder, and `curl https://crunch.parbs.online/api/board?b=t:picnic` returns `{"board":"t:picnic","total":0,...}`.
+2. **A nightly copy of the DB off the container.** The server already writes a daily consistent copy to `/data/backups/` (7 kept), but that is on the same volume. Add a cron job on the VM (like Slay Ride's 05:30 backup) that copies `/data/backups` out, e.g. `docker cp $(docker compose -f ~/crunch-rally/docker-compose.yml ps -q crunch):/data/backups ~/backups/crunch-rally/`. See docs/hosting.md.
+3. **Nothing else:** no new env vars are required (`ALLOWED_ORIGINS` and `CLIENT_IP_HEADER` are already set; the per-IP limits depend on `CLIENT_IP_HEADER` being the Cloudflare header, as today). First start with no DB file is fine (tested).
+4. The deploy script and ship flow need no changes. The first request after deploy to an old open page: old pages keep working (same protocol), they just lack the buttons until refreshed.
+
+### How it was checked
+
+| Check | Result |
+| --- | --- |
+| `npm run typecheck`, `npm test` (93), `npm run build` | Pass. New: `tests/verify.test.ts` (CPU runs on all 5 tracks, mirrored and not, mild/crispy/extra, plus the three fastest racers on Extra Crispy on every track all accepted; faked times, teleports, a squeezed-in-time ghost, off-road, never-finishes, wrong track/racer/mirror and junk all rejected; daily determinism, no repeated track over 60 days, window) and `tests/boards.test.ts` (no DB file and missing folder, ranking, personal best only, copies, the daily's conditions and closing, top-20 ghost trimming, backup file reopens, name cleaning, token buckets, the HTTP API with a real server: bad origin, non-JSON, oversize, bad JSON, rate limit) |
+| Real server | `npm run build:server`, started with an empty `DATA_DIR`: created `crunch.db` and a backup, `/health` and `/api/board` answer. 72 seeded CPU runs (`scripts/seed-boards.ts`) across the daily and every track were all accepted |
+| Headless Chrome (`scripts/daily-shots.mjs`, shots in `shots/v05/`) | At 1280x720, 640x360 and 360x640: title with the new buttons, the daily board, a real tap/click on a ghost button starting a Nacho Volcano race with "DAILY · Crispy · GHOST" in the HUD. I read each shot. No console errors |
+| Real end to end (`scripts/autopilot-daily.mjs`) | A keyboard autopilot drove a full daily in the page (real keys, real recorder, real POST to the server): accepted, "NEW BEST! ... Online: rank 5 of 13" |
+
+### Not checked
+
+- **Nobody has driven it.** Whether human runs (better lines, chained boosts) stay under the plausibility limits is untested; the limits were set from CPU laps plus margin. If real players get "not accepted" messages, loosen `PEAK`/`SUSTAINED`/`GOLD_SHARE` in `src/game/verify.ts` and look at the message (it names the failed check).
+- **Docker build and the volume** were not run (no Docker used here); the Dockerfile and compose edits are small but unproven. `node:sqlite` itself was exercised on Node 26 locally; the image is Node 24, which has it (it prints an experimental warning at start on some versions).
+- **Real phones**, the ghost button on touch, sound, and races beyond Nacho Volcano in the UI (the verifier was run on all tracks in tests).
+- **Mirror and Extra Crispy dailies in the UI:** the daily for 2026-12-13 is Nacho Volcano, Glaze, Crispy, no mirror. Other conditions were covered by tests and seeding, not by the screen.
+- The UTC midnight rollover while the screen is open (the countdown text is computed when the screen opens).
+- Ghost viewing of a run recorded with different conditions on the same track (a leaderboard ghost always matches its board's conditions).
+- Cloudflare in front: the rate limiter keys on `CF-Connecting-IP`.
+
 ## 2026-12-11: branch `wip-track-geometry` (v0.4.1 candidate)
 
 - **Live:** v0.4.0 at https://crunch.parbs.online (12 racers, 5 tracks, battle mode). main = v0.4.0.

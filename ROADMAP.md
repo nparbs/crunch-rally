@@ -117,10 +117,13 @@ Not done yet from this idea: server-side best times and a leaderboard (v0.6), a 
 - **Golden Pretzel:** hold the pretzel for 30 s total to win. A hit makes you drop it.
 - **Two arena maps:** Lunchbox and Bakery Rooftop.
 
-## v0.6: dailies and leaderboards
+## v0.6: dailies and leaderboards (built on branch v0.5-daily; ships as v0.5.0)
 
-- **Daily challenge:** a fixed track, racer and conditions each day, with a leaderboard, like Rift Daily.
-- **Server-side best times per track** (SQLite, like Permafrost), with the top ghost to race against.
+- [x] **Daily challenge:** a fixed track, racer, speed class and mirror setting per UTC day, picked from the date (`src/game/daily.ts`), never the same track two days running. Played as a time trial against a ghost.
+- [x] **Server-side best times per track and per daily** in SQLite (`node:sqlite`, `/data` volume), one row per player, ghosts kept for the top 20.
+- [x] **Leaderboard screen** (title screen: Daily Challenge, Leaderboards): top 20 plus your rank, and a ghost button on every top-20 row to race against.
+- [x] **Abuse limits:** body cap, per-IP rate limits, name cleaning, a time floor and a ghost plausibility check. See docs/HANDOFF.md.
+- Not done: seasons or weekly resets, a "yesterday" tab, best-lap boards, cheat review tools (delete a row), medals for dailies.
 
 ## v0.7: make it yours
 
