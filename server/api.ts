@@ -79,7 +79,8 @@ export function makeApi(o: ApiOptions) {
         if (o.allowedOrigins.length && !o.allowedOrigins.includes(origin)) return json(res, 403, { error: 'Not allowed.' }), true;
         if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return json(res, 415, { error: 'JSON only.' }), true;
         const len = Number(req.headers['content-length'] ?? NaN);
-        if (!Number.isFinite(len) || len > MAX_BODY) return json(res, 413, { error: 'Too big.' }, { connection: 'close' }), req.destroy(), true;
+        // No content-length (chunked through a proxy) is fine: the streaming cap below still applies.
+        if (Number.isFinite(len) && len > MAX_BODY) return json(res, 413, { error: 'Too big.' }, { connection: 'close' }), req.destroy(), true;
         if (!writes.take(ip)) return json(res, 429, { error: 'Too many runs sent. Try again in a minute.' }, { 'retry-after': '20' }), true;
         const chunks: Buffer[] = [];
         let size = 0;
