@@ -6,6 +6,9 @@ services:
     environment:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://crunch.parbs.online}
       CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-cf-connecting-ip}
+      DATA_DIR: /data
+    volumes:
+      - crunch-data:/data
     # No published ports: only the tunnel can reach it, so the client IP header can be trusted.
     expose:
       - "8792"
@@ -18,6 +21,9 @@ services:
       - no-new-privileges:true
     mem_limit: 384m
     pids_limit: 64
+
+volumes:
+  crunch-data:
 
 networks:
   tunnel:

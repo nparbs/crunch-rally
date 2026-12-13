@@ -10,7 +10,10 @@ FROM node:24-slim
 WORKDIR /app
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/dist-server/index.mjs ./index.mjs
-ENV NODE_ENV=production PORT=8792 STATIC_DIR=/app/dist
+ENV NODE_ENV=production PORT=8792 STATIC_DIR=/app/dist DATA_DIR=/data
+# Best times live in /data (a volume in docker-compose.yml). node:sqlite needs Node 22.5 or newer; this image is 24.
+RUN mkdir -p /data && chown node:node /data
+VOLUME /data
 USER node
 EXPOSE 8792
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s \

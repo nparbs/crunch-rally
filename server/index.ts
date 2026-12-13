@@ -7,6 +7,8 @@ import { WebSocketServer } from 'ws';
 import { CODE_CHARS, PROTOCOL_VERSION, type ClientMsg, type ServerMsg } from '../src/net/protocol';
 import { Room, type Peer } from '../src/net/room';
 import { DT } from '../src/sim/race';
+import { makeApi } from './api';
+import { Boards } from './boards';
 
 declare const __APP_VERSION__: string;
 
@@ -17,6 +19,26 @@ const IP_HEADER = (process.env.CLIENT_IP_HEADER ?? '').toLowerCase();
 const MAX_PER_IP = 6;
 const MAX_ONLINE = Number(process.env.MAX_ONLINE ?? 80);
 const MAX_ROOMS = Number(process.env.MAX_ROOMS ?? 20);
+
+const DATA_DIR = path.resolve(process.env.DATA_DIR ?? 'data');
+// Opens (and creates) the database. A missing file or folder is fine: the first start makes both.
+const boards = new Boards(path.join(DATA_DIR, 'crunch.db'));
+const BACKUP_KEEP = 7;
+
+/** Once a day, write a consistent copy under DATA_DIR/backups and keep the last few. */
+function backupIfDue(): void {
+  try {
+    const dir = path.join(DATA_DIR, 'backups');
+    const file = path.join(dir, `crunch-${new Date().toISOString().slice(0, 10)}.db`);
+    if (fs.existsSync(file)) return;
+    boards.backupTo(file);
+    const old = fs.readdirSync(dir).filter((f) => /^crunch-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().slice(0, -BACKUP_KEEP);
+    for (const f of old) fs.rmSync(path.join(dir, f));
+    boards.prune();
+  } catch (e) {
+    console.error('backup failed', e);
+  }
+}
 
 const rooms = new Map<string, Room>();
 let online = 0;
@@ -67,7 +89,10 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse): void 
   });
 }
 
+const api = makeApi({ boards, allowedOrigins: ALLOWED, clientIp });
+
 const server = http.createServer((req, res) => {
+  if (api(req, res)) return;
   if (req.url === '/health') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     const racing = [...rooms.values()].filter((r) => r.race).length;
@@ -243,12 +268,20 @@ setInterval(() => {
   }
 }, 10_000);
 
+backupIfDue();
+setInterval(backupIfDue, 3 * 3600_000).unref();
+
 server.listen(PORT, () => {
   console.log(`Crunch Rally v${__APP_VERSION__} on :${PORT}, static from ${STATIC_DIR}`);
 });
 
 const shutdown = () => {
   server.close();
+  try {
+    boards.close();
+  } catch {
+    /* already closed */
+  }
   process.exit(0);
 };
 process.on('SIGTERM', shutdown);

@@ -9,7 +9,10 @@ export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(version) },
   server: {
     host: true,
-    proxy: { '/ws': { target: 'ws://localhost:8792', ws: true } },
+    proxy: {
+      '/ws': { target: `ws://localhost:${process.env.GAME_PORT ?? 8792}`, ws: true },
+      '/api': { target: `http://localhost:${process.env.GAME_PORT ?? 8792}` },
+    },
   },
   build: { chunkSizeWarningLimit: 2000 },
   test: { environment: 'node' },
